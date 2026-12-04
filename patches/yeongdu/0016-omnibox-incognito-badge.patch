@@ -1,0 +1,134 @@
+From f3b4db9975cf5d2ec6064044137c8654d79a300d Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Fri, 4 Dec 2026 00:40:10 +0900
+Subject: [PATCH] Show the native incognito badge alongside the omnibox
+ security status
+
+---
+ .../omnibox/LocationBarCoordinator.java       |  2 ++
+ .../omnibox/status/StatusCoordinator.java     | 27 +++++++++++++++++++
+ .../omnibox/status/StatusMediator.java        |  9 ++++++-
+ 3 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java
+index c3d0657..0c99547 100644
+--- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java
++++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java
+@@ -461,6 +461,8 @@ public class LocationBarCoordinator
+                 new StatusCoordinator(
+                         mResourceProvider,
+                         isTabletWindow(),
++                        mLocationBarLayout instanceof LocationBarPhone
++                                || mLocationBarLayout instanceof LocationBarTablet,
+                         statusView,
+                         locationBarDataProvider,
+                         templateUrlServiceSupplier,
+diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusCoordinator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusCoordinator.java
+index 5728bd0..6ad41e5 100644
+--- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusCoordinator.java
++++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusCoordinator.java
+@@ -34,8 +34,10 @@ import org.chromium.chrome.browser.profiles.Profile;
+ import org.chromium.chrome.browser.tab.Tab;
+ import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
+ import org.chromium.chrome.browser.user_education.UserEducationHelper;
++import org.chromium.components.omnibox.PageClassificationUtils;
+ import org.chromium.components.permissions.PermissionDialogController;
+ import org.chromium.components.search_engines.TemplateUrlService;
++import org.chromium.components.security_state.ConnectionSecurityLevel;
+ import org.chromium.ui.base.WindowAndroid;
+ import org.chromium.ui.modelutil.PropertyModel;
+ import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
+@@ -63,6 +65,7 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
+     private final StatusMediator mMediator;
+     private final PropertyModel mModel;
+     private final boolean mIsTablet;
++    private final boolean mSupportsIncognitoBadge;
+     private LocationBarDataProvider mLocationBarDataProvider;
+ 
+     /**
+@@ -70,6 +73,7 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
+      *
+      * @param resourceProvider Provides omnibox-specific resources.
+      * @param isTablet Whether the UI is shown on a tablet.
++     * @param supportsIncognitoBadge Whether this is a tabbed browser location bar.
+      * @param statusView The status view, used to supply and manipulate child views.
+      * @param locationBarDataProvider Provider for location bar and page state.
+      * @param templateUrlServiceSupplier A supplier for {@link TemplateUrlService} used to query the
+@@ -86,6 +90,7 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
+     public StatusCoordinator(
+             OmniboxResourceProvider resourceProvider,
+             boolean isTablet,
++            boolean supportsIncognitoBadge,
+             StatusView statusView,
+             LocationBarDataProvider locationBarDataProvider,
+             OneshotSupplier<TemplateUrlService> templateUrlServiceSupplier,
+@@ -98,6 +103,7 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
+             NonNullObservableSupplier<@FuseboxLayoutMode Integer> fuseboxLayoutModeSupplier,
+             Runnable onPlusButtonClicked) {
+         mIsTablet = isTablet;
++        mSupportsIncognitoBadge = supportsIncognitoBadge;
+         mStatusView = statusView;
+         mLocationBarDataProvider = locationBarDataProvider;
+ 
+@@ -221,6 +227,12 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
+     @Override
+     public void onUrlChanged(boolean isTabChanging) {
+         mMediator.onUrlChanged();
++        updateIncognitoBadge();
++    }
++
++    @Override
++    public void onIncognitoStateChanged() {
++        updateIncognitoBadge();
+     }
+ 
+     @Override
+@@ -251,8 +263,23 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
+         return mMediator.getSecurityIconResource();
+     }
+ 
++    private void updateIncognitoBadge() {
++        if (!mSupportsIncognitoBadge) return;
++
++        var tab = mLocationBarDataProvider.getTab();
++        mMediator.setIncognitoBadgeVisible(
++                tab != null
++                        && tab.isOffTheRecord()
++                        && mLocationBarDataProvider.isIncognitoBranded()
++                        && mLocationBarDataProvider.getSecurityLevel()
++                                != ConnectionSecurityLevel.DANGEROUS
++                        && !PageClassificationUtils.isHubOrTabSearch(
++                                mLocationBarDataProvider.getPageClassification(/* prefetch= */ false)));
++    }
++
+     /** Updates the security icon displayed in the LocationBar. */
+     private void updateSecurityIcon() {
++        updateIncognitoBadge();
+         mMediator.updateSecurityIcon(
+                 mLocationBarDataProvider.getSecurityIconResource(mIsTablet),
+                 mLocationBarDataProvider.getSecurityIconColorStateList(),
+diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusMediator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusMediator.java
+index 4be84a4..9190c57 100644
+--- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusMediator.java
++++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusMediator.java
+@@ -1163,9 +1163,16 @@ public class StatusMediator
+                 DrawableUtils.getIconBackground(context, /* isIncognito= */ true, size, size);
+     }
+ 
++    void setIncognitoBadgeVisible(boolean visible) {
++        if (mModel.get(StatusProperties.INCOGNITO_BADGE_VISIBLE) == visible) return;
++        mModel.set(StatusProperties.INCOGNITO_BADGE_VISIBLE, visible);
++        updateStatusViewVisibility();
++    }
++
+     private void updateStatusViewVisibility() {
+         setShowStatusView(
+-                mUrlHasFocus
++                mModel.get(StatusProperties.INCOGNITO_BADGE_VISIBLE)
++                        || mUrlHasFocus
+                         || PageClassificationUtils.isHubOrTabSearch(
+                                 mLocationBarDataProvider.getPageClassification(
+                                         /* prefetch= */ false))
+-- 
+2.56.1
+

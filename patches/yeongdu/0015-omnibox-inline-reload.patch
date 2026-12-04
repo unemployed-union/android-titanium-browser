@@ -1,0 +1,190 @@
+From c0d9007c20a65299e4225b8b0d0a63866f1d1a79 Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Fri, 4 Dec 2026 00:38:23 +0900
+Subject: [PATCH] Reuse the toolbar reload and stop button inside the phone
+ omnibox
+
+---
+ .../browser/toolbar/ToolbarManager.java       |  1 +
+ .../omnibox/java/res/layout/location_bar.xml  |  9 +++++++
+ .../java/res/layout/url_action_container.xml  |  4 +--
+ .../omnibox/LocationBarCoordinator.java       |  5 ++++
+ .../browser/omnibox/LocationBarMediator.java  | 27 ++++++++++++++++++-
+ .../toolbar/top/TopToolbarCoordinator.java    |  8 ++++++
+ 6 files changed, 51 insertions(+), 3 deletions(-)
+
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+index a765d01..d909435 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+@@ -1428,6 +1428,7 @@ public class ToolbarManager
+                             mLocationBarFocusHandler,
+                             mUserEducationHelper);
+             mToolbarLayout.setLocationBarCoordinator(locationBarCoordinator);
++            mToolbar.bindLocationBarReloadButton(locationBarCoordinator);
+             mToolbarLayout.setBrowserControlsVisibilityDelegate(mControlsVisibilityDelegate);
+             mToolbarLayout.setBrowserControlsStateProvider(mBrowserControlsSizer);
+             mLocationBar = locationBarCoordinator;
+diff --git a/chrome/browser/ui/android/omnibox/java/res/layout/location_bar.xml b/chrome/browser/ui/android/omnibox/java/res/layout/location_bar.xml
+index daa213e..5986bf5 100644
+--- a/chrome/browser/ui/android/omnibox/java/res/layout/location_bar.xml
++++ b/chrome/browser/ui/android/omnibox/java/res/layout/location_bar.xml
+@@ -29,6 +29,15 @@ small devices.
+         android:visibility="gone" />
+ 
+     <include layout="@layout/url_action_container"/>
++    <org.chromium.ui.widget.ChromeImageButton
++        android:id="@+id/refresh_button"
++        style="@style/LocationBarActionButton.AdaptiveDensity"
++        android:minWidth="48dp"
++        android:visibility="gone"
++        android:src="@drawable/btn_reload_stop"
++        android:contentDescription="@string/accessibility_btn_refresh"
++        app:layout_constraintTop_toBottomOf="@id/location_bar_attachments"
++        app:layout_constraintEnd_toStartOf="@id/margin_spacer" />
+     <View
+         android:id="@+id/focus_thief"
+         android:layout_width="1px"
+diff --git a/chrome/browser/ui/android/omnibox/java/res/layout/url_action_container.xml b/chrome/browser/ui/android/omnibox/java/res/layout/url_action_container.xml
+index 9309afd..5038ae9 100644
+--- a/chrome/browser/ui/android/omnibox/java/res/layout/url_action_container.xml
++++ b/chrome/browser/ui/android/omnibox/java/res/layout/url_action_container.xml
+@@ -103,7 +103,7 @@ found in the LICENSE file.
+         android:layout_width="0dp"
+         android:layout_height="0dp"
+         app:barrierDirection="start"
+-        app:constraint_referenced_ids="omnibox_chip_container,fusebox_activation_chip,composeplate_button,install_button,delete_button,mic_button,margin_spacer"/>
++        app:constraint_referenced_ids="omnibox_chip_container,fusebox_activation_chip,composeplate_button,install_button,delete_button,mic_button,refresh_button,margin_spacer"/>
+ 
+     <!-- URL Bar barrier for multimodal location bar -->
+     <androidx.constraintlayout.widget.Barrier
+@@ -111,6 +111,6 @@ found in the LICENSE file.
+         android:layout_width="0dp"
+         android:layout_height="0dp"
+         app:barrierDirection="start"
+-        app:constraint_referenced_ids="omnibox_chip_container,fusebox_activation_chip,composeplate_button,install_button,delete_button,margin_spacer"/>
++        app:constraint_referenced_ids="omnibox_chip_container,fusebox_activation_chip,composeplate_button,install_button,delete_button,refresh_button,margin_spacer"/>
+ 
+ </merge>
+diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java
+index 4ad5a22..c3d0657 100644
+--- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java
++++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java
+@@ -1146,6 +1146,11 @@ public class LocationBarCoordinator
+                 shouldShowMicButtonWhenUnfocused);
+     }
+ 
++    /** Sets the callback for changes to the inline reload button's visibility. */
++    public void setReloadButtonVisibilityCallback(Callback<Boolean> callback) {
++        mLocationBarMediator.setReloadButtonVisibilityCallback(callback);
++    }
++
+     /** Updates the visibility of the buttons inside the location bar. */
+     public void updateButtonVisibility() {
+         mLocationBarMediator.updateButtonVisibility();
+diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
+index 7e72afa..b0358ad 100644
+--- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
++++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
+@@ -116,6 +116,7 @@ import org.chromium.components.browser_ui.styles.ChromeColors;
+ import org.chromium.components.browser_ui.widget.animation.CancelAwareAnimatorListener;
+ import org.chromium.components.browser_ui.widget.chips.ChipView;
+ import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
++import org.chromium.components.embedder_support.util.UrlUtilities;
+ import org.chromium.components.metrics.OmniboxEventProtosIntDef.PageClassification;
+ import org.chromium.components.omnibox.AutocompleteInput;
+ import org.chromium.components.omnibox.AutocompleteInput.AutocompleteState;
+@@ -313,6 +314,7 @@ public class LocationBarMediator
+     private boolean mShouldShowButtonsWhenUnfocused;
+     private float mUrlFocusChangeFraction;
+     private @Deprecated boolean mUrlHasFocus; // Please check mCurrentInput instead.
++    private @Nullable Callback<Boolean> mReloadButtonVisibilityCallback;
+     private final NonNullObservableSupplier<Boolean> mWindowHasFocusSupplier;
+     private final Callback<Boolean> mOnWindowFocusChanged = this::onWindowFocusChanged;
+     private final Callback<Boolean> mTextWrappingObserver = this::onTextWrappingChanged;
+@@ -672,6 +674,7 @@ public class LocationBarMediator
+ 
+     @SuppressWarnings("NullAway")
+     /* package */ void destroy() {
++        mReloadButtonVisibilityCallback = null;
+         mCallbackController.destroy();
+         endInput();
+ 
+@@ -1186,10 +1189,31 @@ public class LocationBarMediator
+         };
+     }
+ 
++    void setReloadButtonVisibilityCallback(Callback<Boolean> callback) {
++        mReloadButtonVisibilityCallback = callback;
++        updateReloadButtonVisibility();
++    }
++
++    private void updateReloadButtonVisibility() {
++        if (mReloadButtonVisibilityCallback == null) return;
++
++        Tab tab = mLocationBarDataProvider.getTab();
++        mReloadButtonVisibilityCallback.onResult(
++                mCurrentInput == null
++                        && !mUrlHasFocus
++                        && !mIsUrlFocusChangeInProgress
++                        && tab != null
++                        && !tab.isNativePage()
++                        && UrlUtilities.isHttpOrHttps(tab.getUrl())
++                        && !PageClassificationUtils.isHubOrTabSearch(
++                                mLocationBarDataProvider.getPageClassification(/* prefetch= */ false)));
++    }
++
+     /** Recalculates the visibility of the buttons inside the location bar. */
+     /* package */ void updateButtonVisibility() {
+         updateDeleteButtonVisibility();
+         updateBackButtonVisibility();
++        updateReloadButtonVisibility();
+         updateNavigateButtonVisibility();
+         updateInstallButtonVisibility(/* notifyEmbedder= */ false);
+         updateMicButtonVisibility(/* notifyEmbedder= */ false);
+@@ -1751,7 +1775,7 @@ public class LocationBarMediator
+     private boolean isPageClassIneligibleForPopover() {
+         if (mLocationBarDataProvider == null) return false;
+ 
+-        @PageClassification int pageClass = mLocationBarDataProvider.getPageClassification(false);
++        @PageClassification int pageClass = mLocationBarDataProvider.getPageClassification(/* prefetch= */ false);
+         return pageClass == PageClassification.ANDROID_SHORTCUTS_WIDGET
+                 || pageClass == PageClassification.ANDROID_SEARCH_WIDGET
+                 || PageClassificationUtils.isHubOrTabSearch(pageClass);
+@@ -3249,6 +3273,7 @@ public class LocationBarMediator
+         updateUrl();
+         mSelectionController.reset();
+         clearUrlBarFocus();
++        updateReloadButtonVisibility();
+     }
+ 
+     @Override
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarCoordinator.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarCoordinator.java
+index c119517..db75281 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarCoordinator.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarCoordinator.java
+@@ -51,6 +51,7 @@ import org.chromium.chrome.browser.layouts.LayoutManager;
+ import org.chromium.chrome.browser.layouts.LayoutStateProvider;
+ import org.chromium.chrome.browser.layouts.LayoutType;
+ import org.chromium.chrome.browser.omnibox.LocationBar;
++import org.chromium.chrome.browser.omnibox.LocationBarCoordinator;
+ import org.chromium.chrome.browser.omnibox.OmniboxStub;
+ import org.chromium.chrome.browser.profiles.Profile;
+ import org.chromium.chrome.browser.tab.Tab;
+@@ -955,6 +956,13 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
+         }
+     }
+ 
++    /** Connects the phone's inline refresh button to the Omnibox visibility policy. */
++    public void bindLocationBarReloadButton(LocationBarCoordinator coordinator) {
++        if (mToolbarLayout instanceof ToolbarPhone && mReloadButtonCoordinator != null) {
++            coordinator.setReloadButtonVisibilityCallback(mReloadButtonCoordinator::setVisibility);
++        }
++    }
++
+     public void onUrlAnimationFinished(boolean hasFocus) {
+         if (mTabStripTransitionCoordinator != null) {
+             mTabStripTransitionCoordinator.onUrlAnimationFinished(hasFocus);
+-- 
+2.56.1
+

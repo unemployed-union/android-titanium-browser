@@ -90,6 +90,8 @@ flowchart TD
 
 ## Building
 
+Run `./dev.sh help` for the pinned local ARM64 development workflow on Arch Linux or Ubuntu. See [docs/BUILD.md](docs/BUILD.md) for setup and signing.
+
 All releases are built using [Actions](https://github.com/jqssun/android-titanium-browser/actions). Current releases can also be attested using [GitHub CLI](https://github.com/cli/cli).
 
 ```shell

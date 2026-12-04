@@ -1,0 +1,230 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Thu, 3 Dec 2026 22:40:00 +0900
+Subject: [PATCH 13] Add menu action to open current page in other mode with privacy notice
+
+Adds an app menu item to open the active http/https page URL (without embedded
+credentials) in a newly created tab in the opposite profile while keeping the
+original tab intact and transferring zero WebContents, cookies, auth headers,
+POST data, or storage. Opening an Incognito page in Regular mode requires
+explicit confirmation via ModalDialogManager warning that browsing history may
+be saved.
+---
+
+diff --git a/chrome/android/java/res/values/ids.xml b/chrome/android/java/res/values/ids.xml
+index 5c09743aa7..c9ca58453b 100644
+--- a/chrome/android/java/res/values/ids.xml
++++ b/chrome/android/java/res/values/ids.xml
+@@ -249,6 +249,7 @@ found in the LICENSE file.
+     <item type="id" name="lens_overlay_menu_id" />
+     <item type="id" name="listen_to_feed_id" />
+     <item type="id" name="manage_all_windows_menu_id" /><item type="id" name="incognito_toggle_menu_id" />
++    <item type="id" name="open_in_other_mode_menu_id" />
+     <item type="id" name="manage_extensions_menu_id" />
+     <item type="id" name="managed_by_divider_line_id" />
+     <item type="id" name="managed_by_menu_id" />
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+index 0fcfc2ba24..e7c427ff73 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+@@ -426,6 +426,11 @@ import org.chromium.ui.dragdrop.DragDropMetricUtils;
+ import org.chromium.ui.dragdrop.DragDropMetricUtils.UrlIntentSource;
+ import org.chromium.ui.edge_to_edge.SystemBarColorHelper;
+ import org.chromium.ui.edge_to_edge.TabbedSystemBarColorHelper;
++import org.chromium.ui.modaldialog.DialogDismissalCause;
++import org.chromium.ui.modaldialog.ModalDialogManager;
++import org.chromium.ui.modaldialog.ModalDialogProperties;
++import org.chromium.ui.modaldialog.SimpleModalDialogController;
++import org.chromium.ui.modelutil.PropertyModel;
+ import org.chromium.ui.mojom.WindowOpenDisposition;
+ import org.chromium.ui.widget.Toast;
+ import org.chromium.ui.xr.scenecore.XrSceneCoreSessionInitializer;
+@@ -4533,6 +4538,11 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+                 Tracker tracker = TrackerFactory.getTrackerForProfile(profile);
+                 tracker.notifyEvent(EventConstants.APP_MENU_NEW_INCOGNITO_TAB_CLICKED);
+             }
++        } else if (id == R.id.open_in_other_mode_menu_id) {
++            if (currentTab != null) {
++                openCurrentPageInOtherMode(currentTab);
++            }
++            return true;
+         } else if (id == R.id.google_password_manager_menu_id) {
+             var modalDialogManager = assertNonNull(getModalDialogManager());
+             PasswordManagerLauncher.showPasswordSettings(
+@@ -5972,6 +5982,71 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+      *
+      * @param isIncognito Whether the shortcut or action created a new incognito tab.
+      */
++    private void openCurrentPageInOtherMode(Tab currentTab) {
++        GURL url = currentTab.getUrl();
++        if (url == null || !url.isValid()) {
++            return;
++        }
++        String scheme = url.getScheme();
++        if (!"http".equals(scheme) && !"https".equals(scheme)) {
++            return;
++        }
++        if (!url.getUsername().isEmpty() || !url.getPassword().isEmpty()) {
++            return;
++        }
++
++        String urlSpec = url.getSpec();
++        boolean isIncognito = currentTab.isIncognitoBranded();
++        if (!isIncognito) {
++            Profile profile = currentTab.getProfile();
++            if (!IncognitoUtils.isIncognitoModeEnabled(profile)) {
++                return;
++            }
++            getTabCreator(/* incognito= */ true)
++                    .createNewTab(
++                            new LoadUrlParams(urlSpec), TabLaunchType.FROM_CHROME_UI, null);
++            return;
++        }
++
++        ModalDialogManager modalDialogManager = getModalDialogManager();
++        if (modalDialogManager == null) {
++            return;
++        }
++        SimpleModalDialogController controller =
++                new SimpleModalDialogController(
++                        modalDialogManager,
++                        dismissalCause -> {
++                            if (dismissalCause == DialogDismissalCause.POSITIVE_BUTTON_CLICKED) {
++                                getTabCreator(/* incognito= */ false)
++                                        .createNewTab(
++                                                new LoadUrlParams(urlSpec),
++                                                TabLaunchType.FROM_CHROME_UI,
++                                                null);
++                            }
++                        });
++        PropertyModel dialogModel =
++                new PropertyModel.Builder(ModalDialogProperties.ALL_KEYS)
++                        .with(ModalDialogProperties.CONTROLLER, controller)
++                        .with(
++                                ModalDialogProperties.TITLE,
++                                getResources(),
++                                R.string.open_in_regular_mode_dialog_title)
++                        .with(
++                                ModalDialogProperties.MESSAGE_PARAGRAPH_1,
++                                getString(R.string.open_in_regular_mode_dialog_message))
++                        .with(
++                                ModalDialogProperties.POSITIVE_BUTTON_TEXT,
++                                getResources(),
++                                R.string.open_download_dialog_open_text)
++                        .with(
++                                ModalDialogProperties.NEGATIVE_BUTTON_TEXT,
++                                getResources(),
++                                R.string.cancel)
++                        .with(ModalDialogProperties.CANCEL_ON_TOUCH_OUTSIDE, true)
++                        .build();
++        modalDialogManager.showDialog(dialogModel, ModalDialogManager.ModalDialogType.APP);
++    }
++
+     private void reportNewTabShortcutUsed(boolean isIncognito) {
+         ShortcutManager shortcutManager = getSystemService(ShortcutManager.class);
+         shortcutManager.reportShortcutUsed(
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java
+index b087cbf297..773fbb95a8 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/tabbed_mode/TabbedAppMenuPropertiesDelegate.java
+@@ -371,6 +371,10 @@ public class TabbedAppMenuPropertiesDelegate extends AppMenuPropertiesDelegateIm
+             modelList.add(buildNewIncognitoTabItem());
+         }
+ 
++        if (shouldShowOpenInOtherModeItem(currentTab, url, isIncognito, isIncognitoForced)) {
++            modelList.add(buildOpenInOtherModeItem(isIncognito));
++        }
++
+         // Add to Group
+         boolean shouldShowIconBeforeItem = shouldShowIconBeforeItem();
+         if (mTabGroupItemBuilder.shouldShowAddToGroup(currentTab)) {
+@@ -604,6 +608,10 @@ public class TabbedAppMenuPropertiesDelegate extends AppMenuPropertiesDelegateIm
+             modelList.add(buildNewIncognitoTabItem());
+         }
+ 
++        if (shouldShowOpenInOtherModeItem(currentTab, url, isIncognito, isIncognitoForced)) {
++            modelList.add(buildOpenInOtherModeItem(isIncognito));
++        }
++
+         // Tab groups
+         if (mTabGroupItemBuilder.shouldShowTabGroupsParentItem(currentTab)) {
+             modelList.add(mTabGroupItemBuilder.buildTabGroupsParentItem(currentTab));
+@@ -914,6 +922,41 @@ public class TabbedAppMenuPropertiesDelegate extends AppMenuPropertiesDelegateIm
+                 && mIncognitoReauthController.isReauthPageShowing();
+     }
+ 
++    private boolean shouldShowOpenInOtherModeItem(
++            @Nullable Tab currentTab, GURL url, boolean isIncognito, boolean isIncognitoForced) {
++        if (currentTab == null || url == null || !url.isValid()) {
++            return false;
++        }
++        String scheme = url.getScheme();
++        if (!"http".equals(scheme) && !"https".equals(scheme)) {
++            return false;
++        }
++        if (!url.getUsername().isEmpty() || !url.getPassword().isEmpty()) {
++            return false;
++        }
++        if (isIncognito) {
++            return !isIncognitoForced;
++        }
++        return IncognitoUtils.isIncognitoModeEnabled(getProfileFromTabModel());
++    }
++
++    private ListItem buildOpenInOtherModeItem(boolean isIncognito) {
++        int titleId =
++                isIncognito
++                        ? R.string.menu_open_page_in_regular
++                        : R.string.menu_open_page_in_incognito;
++        int iconId = isIncognito ? R.drawable.ic_open_in_browser : R.drawable.ic_incognito;
++        return new ListItem(
++                AppMenuHandler.AppMenuItemType.STANDARD,
++                AppMenuItemUtils.buildModelForStandardMenuItem(
++                        mContext,
++                        getAppMenuItemTheme(),
++                        R.id.open_in_other_mode_menu_id,
++                        titleId,
++                        iconId,
++                        false));
++    }
++
+     private ListItem buildNewIncognitoTabItem() {
+         int iconRes = Resources.ID_NULL;
+         if (shouldShowIconBeforeItem()) {
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index 0a2086c170..cd69083baf 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -8328,6 +8328,18 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the YeongduB
+       <message name="IDS_INCOGNITO_TAB_SWITCHER_EMPTY_SUBTITLE" desc="Privacy notice shown in the Incognito tab switcher when no Incognito tabs are open.">
+         Your browsing history, cookies, and site data are cleared when you close all Incognito tabs.
+       </message>
++      <message name="IDS_MENU_OPEN_PAGE_IN_INCOGNITO" desc="Menu item to open the current page URL in a new Incognito tab.">
++        Open page in Incognito
++      </message>
++      <message name="IDS_MENU_OPEN_PAGE_IN_REGULAR" desc="Menu item to open the current Incognito page URL in a new regular tab.">
++        Open page in regular tab
++      </message>
++      <message name="IDS_OPEN_IN_REGULAR_MODE_DIALOG_TITLE" desc="Title of confirmation dialog before opening an Incognito page in a regular tab.">
++        Open in regular tab?
++      </message>
++      <message name="IDS_OPEN_IN_REGULAR_MODE_DIALOG_MESSAGE" desc="Warning message before opening an Incognito page in a regular tab.">
++        Opening this page in a regular tab may save it to your browsing history and use your regular profile cookies and site data.
++      </message>
+     </messages>
+   </release>
+ </grit>
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
+index 247e714322..8de794c4cd 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
+@@ -2184,4 +2184,8 @@
+ <translation id="3897092660631435901">메뉴</translation>
+ <translation id="2990025507101398383">열려 있는 시크릿 탭이 없습니다</translation>
+ <translation id="1875958675373913148">모든 시크릿 탭을 닫으면 방문 기록, 쿠키 및 사이트 데이터가 삭제됩니다.</translation>
++<translation id="1469839959976556742">시크릿 탭에서 현재 페이지 열기</translation>
++<translation id="1622720679436057638">일반 탭에서 현재 페이지 열기</translation>
++<translation id="1179490644277913537">일반 탭에서 여시겠습니까?</translation>
++<translation id="4322334081097463253">이 페이지를 일반 탭에서 열면 방문 기록에 저장될 수 있으며 일반 프로필의 쿠키 및 사이트 데이터가 사용됩니다.</translation>
+ </translationbundle>
+\ No newline at end of file

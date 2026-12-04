@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시크릿 저장소 테스트</title>
+<style>
+  html { color-scheme: light dark; }
+  body { font: 1rem system-ui; max-width: 48rem; margin: 1rem auto; padding: 0 1rem; }
+  button { display: block; padding: .6rem; margin: .5rem 0; }
+  pre { white-space: pre-wrap; }
+</style>
+<h1>시크릿 저장소 테스트</h1>
+<p>번호 순서대로 실행하세요. 1·4·7번은 같은 일반 탭에서, 2·3·5번은 같은 시크릿 탭에서 실행합니다.
+6번은 모든 시크릿 탭을 실제로 닫은 뒤 새 탭에서 실행합니다.</p>
+<p id="context"></p>
+<div id="steps"></div>
+<pre id="details" aria-live="polite"></pre>
+<h2>이번 실행 결과</h2>
+<button id="refresh" type="button">결과 새로고침</button>
+<pre id="summary"></pre>
+<script>
+const config = /* CONFIG */;
+const scope = new URL(config.scope, location.origin).href;
+const key = config.scope.slice(1, -1);
+const resultsUrl = scope + "results";
+const details = document.querySelector("#details");
+const steps = document.querySelector("#steps");
+const summary = document.querySelector("#summary");
+
+document.querySelector("#context").textContent =
+    isSecureContext ? "보안 컨텍스트 확인됨" : "보안 컨텍스트 아님. Cache Storage와 Service Worker 검증 불가";
+
+function requestResult(request) {
+    return new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+async function indexedValue(write) {
+    if (write === null && !(await indexedDB.databases()).some(db => db.name === key)) {
+        return null;
+    }
+    const open = indexedDB.open(key);
+    open.onupgradeneeded = () => {
+        if (write === null) open.transaction.abort();
+        else open.result.createObjectStore("values");
+    };
+    const db = await requestResult(open);
+    try {
+        const tx = db.transaction("values", write === null ? "readonly" : "readwrite");
+        const store = tx.objectStore("values");
+        const committed = new Promise((resolve, reject) => {
+            tx.oncomplete = resolve;
+            tx.onabort = () => reject(tx.error || new Error("Transaction aborted"));
+        });
+        if (write !== null) store.put(write, "marker");
+        const [value] = await Promise.all([requestResult(store.get("marker")), committed]);
+        return value ?? null;
+    } finally {
+        db.close();
+    }
+}
+
+async function workerValue(write) {
+    if (write !== null) {
+        const script = scope + "worker.js?" + write;
+        const registration = await navigator.serviceWorker.register(script, {scope});
+        const worker = registration.installing || registration.waiting || registration.active;
+        if (!worker) throw new Error("No worker instance");
+        await new Promise((resolve, reject) => {
+            function checkState() {
+                if (worker.state === "activated" && worker.scriptURL === script) resolve();
+                if (worker.state === "redundant") reject(new Error("Worker became redundant"));
+            }
+            worker.addEventListener("statechange", checkState);
+            checkState();
+        });
+    }
+    const registration = await navigator.serviceWorker.getRegistration(scope);
+    if (registration?.scope !== scope) return null;
+    const worker = registration.active || registration.waiting || registration.installing;
+    return worker ? new URL(worker.scriptURL).search.slice(1) : "registration without worker";
+}
+
+const checks = {
+    Cookie(write) {
+        if (write !== null) document.cookie = key + "=" + write + "; Path=" + config.scope
+            + "; SameSite=Strict; Max-Age=3600";
+        return document.cookie.split("; ").find(value => value.startsWith(key + "="))
+            ?.slice(key.length + 1) ?? null;
+    },
+    LocalStorage(write) {
+        if (write !== null) localStorage.setItem(key, write);
+        return localStorage.getItem(key);
+    },
+    SessionStorage(write) {
+        if (write !== null) sessionStorage.setItem(key, write);
+        return sessionStorage.getItem(key);
+    },
+    IndexedDB: indexedValue,
+    async "Cache Storage"(write) {
+        const url = scope + "marker";
+        if (write !== null) await (await caches.open(key)).put(url, new Response(write));
+        const response = await caches.match(url, {cacheName: key});
+        return response ? response.text() : null;
+    },
+    "Service Worker": workerValue,
+};
+
+function withTimeout(operation) {
+    let timer;
+    return Promise.race([
+        Promise.resolve().then(operation),
+        new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error("Storage operation timed out")), 8000);
+        }),
+    ]).finally(() => clearTimeout(timer));
+}
+
+async function refresh() {
+    try {
+        const response = await fetch(resultsUrl);
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const results = await response.json();
+        summary.textContent = config.steps.map(([id, label]) =>
+            label + "\n  " + config.stores.map(name =>
+                name + " " + (results[id]?.[name] ?? "UNTESTED")).join(" · ")).join("\n\n");
+    } catch (error) {
+        summary.textContent = "결과를 불러오지 못했습니다. " + error.message;
+    }
+}
+
+async function run([id, label, write, expected]) {
+    for (const button of steps.children) button.disabled = true;
+    details.textContent = label + " 실행 중";
+    try {
+        const rows = await Promise.all(config.stores.map(async name => {
+            if ((name === "Service Worker" && (!isSecureContext || !navigator.serviceWorker))
+                    || (name === "Cache Storage" && (!isSecureContext || !("caches" in window)))
+                    || (name === "IndexedDB" && !globalThis.indexedDB?.databases)) {
+                return [name, "UNTESTED", "이 환경에서 지원되지 않음"];
+            }
+            try {
+                const value = await withTimeout(() => checks[name](write));
+                return [name, value === expected ? "PASS" : "FAIL",
+                        "기대 " + (expected ?? "(비어 있음)") + " / 실제 " + (value ?? "(비어 있음)")];
+            } catch (error) {
+                return [name, "FAIL", error.message];
+            }
+        }));
+        details.textContent = rows.map(([name, status, note]) =>
+            name + " " + status + "  " + note).join("\n");
+        const response = await fetch(resultsUrl, {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify([id, Object.fromEntries(rows.map(([name, status]) => [name, status]))]),
+        });
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        await refresh();
+    } catch (error) {
+        details.textContent += "\n결과 전송 실패. " + error.message;
+    } finally {
+        for (const button of steps.children) button.disabled = false;
+    }
+}
+
+for (const step of config.steps) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = step[1];
+    button.addEventListener("click", () => run(step));
+    steps.append(button);
+}
+document.querySelector("#refresh").addEventListener("click", refresh);
+refresh();
+</script>
+</html>

@@ -4,6 +4,15 @@ chromium/
 depot_tools/
 extensions/dist/
 keys/
+/.titanium-dev/
+
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.bks
+*.pk8
+local.properties
 
 *.aab
 *.apk

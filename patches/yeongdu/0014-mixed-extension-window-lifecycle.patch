@@ -1,0 +1,526 @@
+From 93f0391230a2adf26dbb184dc2a45f1c92760d16 Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Thu, 3 Dec 2026 23:51:06 +0900
+Subject: [PATCH] Register mixed Android extension windows and track their
+ focus
+
+Use profile- and Activity-scoped extension controllers for every live
+browser window in a mixed task. Follow browser-window activation for
+focus events and last-focused queries while retaining profile checks.
+---
+ .../chrome/browser/app/ChromeActivity.java    | 42 +++++++++++++++-
+ .../extensions/api/tabs/windows_api.cc        | 11 ++--
+ .../browser/extensions/browser_window_util.cc | 19 ++++++-
+ .../browser/extensions/browser_window_util.h  |  6 +++
+ .../extension_window_controller_bridge.cc     |  5 +-
+ .../extension_window_controller_bridge.h      |  4 +-
+ .../ExtensionWindowControllerBridgeImpl.java  | 14 ++++--
+ ...ControllerBridgeNativeUnitTestSupport.java |  2 +-
+ .../AndroidBrowserWindowObserverNotifier.java | 13 ++++-
+ .../browser_window/ChromeAndroidTaskImpl.java | 50 +++++++++++--------
+ .../ChromeAndroidTaskImplUnitTest.java        | 25 ++++++++++
+ .../ChromeAndroidTaskFeature.java             |  5 ++
+ 12 files changed, 156 insertions(+), 40 deletions(-)
+
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
+index 03e7a82..6ee8562 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
+@@ -236,6 +236,8 @@ import org.chromium.chrome.browser.ui.RootUiCoordinator;
+ import org.chromium.chrome.browser.ui.appmenu.AppMenuBlocker;
+ import org.chromium.chrome.browser.ui.appmenu.AppMenuDelegate;
+ import org.chromium.chrome.browser.ui.appmenu.AppMenuPropertiesDelegate;
++import org.chromium.chrome.browser.ui.browser_window.AndroidBrowserWindowObserver;
++import org.chromium.chrome.browser.ui.browser_window.AndroidBrowserWindowObserver.AndroidBrowserWindowInfo;
+ import org.chromium.chrome.browser.ui.browser_window.BrowserWindowType;
+ import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTask;
+ import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTaskFeature;
+@@ -506,6 +508,7 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
+ 
+     private final OneshotSupplierImpl<ChromeAndroidTask> mChromeAndroidTaskSupplier =
+             new OneshotSupplierImpl<>();
++    private @Nullable AndroidBrowserWindowObserver mExtensionWindowObserver;
+ 
+     // TODO(crbug.com/574106939): Move InAppUpdateController initialization out of ChromeActivity
+     // into TabbedRootUiCoordinator.
+@@ -1193,10 +1196,12 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
+                             pendingId);
+ 
+             // 3. Add windowing features.
+-            // TODO(crbug.com/491791326): Handle multiple profiles for mobile.
+             Profile profile = tabModelSelector.getCurrentModel().getProfile();
+             assert profile != null;
+             addWindowingFeatures(chromeAndroidTask, profile, activityWindowAndroid);
++            if (supportedProfileType == SupportedProfileType.MIXED) {
++                registerMixedExtensionWindows(chromeAndroidTask, activityWindowAndroid);
++            }
+ 
+             // 4. Make the ChromeAndroidTask available via OneshotSupplier.
+             mChromeAndroidTaskSupplier.set(chromeAndroidTask);
+@@ -1220,12 +1225,41 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
+                 new ChromeAndroidTaskFeatureKey(
+                         ExtensionBrowserWindowHelperBridge.class, profile, activityWindowAndroid),
+                 ExtensionBrowserWindowHelperBridgeFactory::create);
+-        chromeAndroidTask.addFeature(
++        addExtensionWindowController(chromeAndroidTask, profile, activityWindowAndroid);
++    }
++
++    private static void addExtensionWindowController(
++            ChromeAndroidTask task, Profile profile, ActivityWindowAndroid activityWindowAndroid) {
++        task.addFeature(
+                 new ChromeAndroidTaskFeatureKey(
+                         ExtensionWindowControllerBridge.class, profile, activityWindowAndroid),
+                 ExtensionWindowControllerBridgeFactory::create);
+     }
+ 
++    private void registerMixedExtensionWindows(
++            ChromeAndroidTask task, ActivityWindowAndroid activityWindowAndroid) {
++        // Restoration can create both windows before observers are attached.
++        for (Profile profile : task.getValidProfilesForActivity(activityWindowAndroid)) {
++            addExtensionWindowController(task, profile, activityWindowAndroid);
++        }
++        mExtensionWindowObserver =
++                new AndroidBrowserWindowObserver() {
++                    @Override
++                    public void onBrowserWindowAdded(AndroidBrowserWindowInfo windowInfo) {
++                        if (windowInfo.mActivityWindowAndroid == activityWindowAndroid) {
++                            addExtensionWindowController(
++                                    task, windowInfo.mProfile, activityWindowAndroid);
++                        }
++                    }
++
++                    @Override
++                    public void onBrowserWindowRemoved(AndroidBrowserWindowInfo windowInfo) {
++                        // The Task removes scoped features before destroying the native window.
++                    }
++                };
++        task.addAndroidBrowserWindowObserver(mExtensionWindowObserver);
++    }
++
+     @Override
+     public void onStartWithNative() {
+         assert mNativeInitialized : "onStartWithNative was called before native was initialized.";
+@@ -1995,6 +2029,10 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
+         // prevent issues like dereferencing a non-null but invalid pointer.
+         ChromeAndroidTask chromeAndroidTask = mChromeAndroidTaskSupplier.get();
+         if (chromeAndroidTask != null) {
++            if (mExtensionWindowObserver != null) {
++                chromeAndroidTask.removeAndroidBrowserWindowObserver(mExtensionWindowObserver);
++                mExtensionWindowObserver = null;
++            }
+             var activityWindowAndroid = getWindowAndroid();
+             chromeAndroidTask.removeAllFeaturesForActivity(activityWindowAndroid);
+         }
+diff --git a/chrome/browser/extensions/api/tabs/windows_api.cc b/chrome/browser/extensions/api/tabs/windows_api.cc
+index 1d7e8f5..7363fe1 100644
+--- a/chrome/browser/extensions/api/tabs/windows_api.cc
++++ b/chrome/browser/extensions/api/tabs/windows_api.cc
+@@ -22,6 +22,7 @@
+ #include "chrome/browser/extensions/api/tabs/tabs_util.h"
+ #include "chrome/browser/extensions/api/tabs/windows_util.h"
+ #include "chrome/browser/extensions/browser_extension_window_controller.h"
++#include "chrome/browser/extensions/browser_window_util.h"
+ #include "chrome/browser/extensions/extension_tab_util.h"
+ #include "chrome/browser/extensions/open_tab_helper.h"
+ #include "chrome/browser/extensions/window_controller.h"
+@@ -30,7 +31,6 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/tab_list/tab_list_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+-#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+@@ -453,11 +453,12 @@ ExtensionFunction::ResponseAction WindowsGetLastFocusedFunction::Run() {
+   ApiParameterExtractor<windows::GetLastFocused::Params> extractor(params);
+ 
+   BrowserWindowInterface* last_focused_browser = nullptr;
+-  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++  browser_window_util::ForEachBrowserInActivationOrder(
+       [&](BrowserWindowInterface* browser) {
+-        if (windows_util::CanOperateOnWindow(
+-                this, BrowserExtensionWindowController::From(browser),
+-                extractor.type_filters())) {
++        auto* controller = BrowserExtensionWindowController::From(browser);
++        if (controller && !browser->IsDeleteScheduled() &&
++            windows_util::CanOperateOnWindow(this, controller,
++                                             extractor.type_filters())) {
+           last_focused_browser = browser;
+           return false;  // Stop iterating.
+         }
+diff --git a/chrome/browser/extensions/browser_window_util.cc b/chrome/browser/extensions/browser_window_util.cc
+index c6f2c6e..7d87770 100644
+--- a/chrome/browser/extensions/browser_window_util.cc
++++ b/chrome/browser/extensions/browser_window_util.cc
+@@ -4,13 +4,16 @@
+ 
+ #include "chrome/browser/extensions/browser_window_util.h"
+ 
++#include "build/build_config.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "extensions/buildflags/buildflags.h"
+ 
+-#if BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_ANDROID)
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#elif BUILDFLAG(IS_CHROMEOS)
+ #include "chrome/browser/ui/browser_window.h"
+ #endif
+ 
+@@ -58,11 +61,23 @@ BrowserWindowInterface* GetBrowserForTabContents(
+   return tab ? tab->GetBrowserWindowInterface() : nullptr;
+ }
+ 
++void ForEachBrowserInActivationOrder(
++    base::FunctionRef<bool(BrowserWindowInterface*)> on_browser) {
++#if BUILDFLAG(IS_ANDROID)
++  // The Java iterator orders Tasks. One Task can contain two browser
++  // windows whose activation order is tracked by GlobalBrowserCollection.
++  GlobalBrowserCollection::GetInstance()->ForEach(
++      on_browser, BrowserCollection::Order::kActivation);
++#else
++  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(on_browser);
++#endif
++}
++
+ BrowserWindowInterface* GetLastActiveBrowserWithProfile(
+     Profile& profile,
+     bool include_incognito_or_parent) {
+   BrowserWindowInterface* last_active_browser = nullptr;
+-  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++  ForEachBrowserInActivationOrder(
+       [&](BrowserWindowInterface* browser) {
+         bool browser_matches =
+             BrowserMatchesHelper(*browser, profile, include_incognito_or_parent,
+diff --git a/chrome/browser/extensions/browser_window_util.h b/chrome/browser/extensions/browser_window_util.h
+index ceaff87..3502a77 100644
+--- a/chrome/browser/extensions/browser_window_util.h
++++ b/chrome/browser/extensions/browser_window_util.h
+@@ -5,6 +5,7 @@
+ #ifndef CHROME_BROWSER_EXTENSIONS_BROWSER_WINDOW_UTIL_H_
+ #define CHROME_BROWSER_EXTENSIONS_BROWSER_WINDOW_UTIL_H_
+ 
++#include "base/functional/function_ref.h"
+ #include "extensions/buildflags/buildflags.h"
+ 
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+@@ -37,6 +38,11 @@ namespace extensions::browser_window_util {
+ BrowserWindowInterface* GetBrowserForTabContents(
+     content::WebContents& tab_contents);
+ 
++// Visits live browser windows in most-recently-activated order. The callback
++// returns false to stop the iteration.
++void ForEachBrowserInActivationOrder(
++    base::FunctionRef<bool(BrowserWindowInterface*)> on_browser);
++
+ // Returns the last active browser with the given `profile`. If
+ // `include_incognito_or_parent` is true, this will also return a browser
+ // that crosses the incognito boundary.
+diff --git a/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.cc b/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.cc
+index 673ae34..d9302a4 100644
+--- a/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.cc
++++ b/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.cc
+@@ -69,8 +69,9 @@ void ExtensionWindowControllerBridge::OnTaskBoundsChanged(JNIEnv* env) {
+   extension_window_controller_.NotifyWindowBoundsChanged();
+ }
+ 
+-void ExtensionWindowControllerBridge::OnTaskFocusChanged(JNIEnv* env,
+-                                                         bool has_focus) {
++void ExtensionWindowControllerBridge::OnBrowserWindowFocusChanged(
++    JNIEnv* env,
++    bool has_focus) {
+   extension_window_controller_.NotifyWindowFocusChanged(has_focus);
+ }
+ 
+diff --git a/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.h b/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.h
+index 2a9ae97..968f50c 100644
+--- a/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.h
++++ b/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.h
+@@ -34,8 +34,8 @@ class ExtensionWindowControllerBridge final {
+   void OnTaskBoundsChanged(JNIEnv* env);
+ 
+   // Implements Java
+-  // |ExtensionWindowControllerBridgeImpl.Natives#onTaskFocusChanged|.
+-  void OnTaskFocusChanged(JNIEnv* env, bool has_focus);
++  // |ExtensionWindowControllerBridgeImpl.Natives#onBrowserWindowFocusChanged|.
++  void OnBrowserWindowFocusChanged(JNIEnv* env, bool has_focus);
+ 
+   // Implements the Java |getExtensionWindowIdForTesting| method in
+   // |ExtensionWindowControllerBridgeImpl.Natives|.
+diff --git a/chrome/browser/ui/android/extensions/windowing/internal/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeImpl.java b/chrome/browser/ui/android/extensions/windowing/internal/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeImpl.java
+index 3751481..16e1d09 100644
+--- a/chrome/browser/ui/android/extensions/windowing/internal/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeImpl.java
++++ b/chrome/browser/ui/android/extensions/windowing/internal/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeImpl.java
+@@ -81,6 +81,7 @@ final class ExtensionWindowControllerBridgeImpl implements ExtensionWindowContro
+     }
+ 
+     private @Nullable JniUniquePtr<NativeExtensionWindowControllerBridge> mNative;
++    private boolean mHasFocus;
+ 
+     ExtensionWindowControllerBridgeImpl() {}
+ 
+@@ -95,6 +96,7 @@ final class ExtensionWindowControllerBridgeImpl implements ExtensionWindowContro
+     @Override
+     public void onFeatureRemoved() {
+         ThreadUtils.assertOnUiThread();
++        onBrowserWindowFocusChanged(false);
+         destroyNativeExtensionWindowControllerBridge();
+     }
+ 
+@@ -107,10 +109,12 @@ final class ExtensionWindowControllerBridgeImpl implements ExtensionWindowContro
+     }
+ 
+     @Override
+-    public void onTaskFocusChanged(boolean hasFocus) {
++    public void onBrowserWindowFocusChanged(boolean hasFocus) {
+         ThreadUtils.assertOnUiThread();
+-        if (mNative != null) {
+-            ExtensionWindowControllerBridgeImplJni.get().onTaskFocusChanged(mNative, hasFocus);
++        if (mNative != null && mHasFocus != hasFocus) {
++            mHasFocus = hasFocus;
++            ExtensionWindowControllerBridgeImplJni.get()
++                    .onBrowserWindowFocusChanged(mNative, hasFocus);
+         }
+     }
+ 
+@@ -144,8 +148,8 @@ final class ExtensionWindowControllerBridgeImpl implements ExtensionWindowContro
+         /** Called when the window (Task) bounds have changed. */
+         void onTaskBoundsChanged(JniPtr<NativeExtensionWindowControllerBridge> self);
+ 
+-        /** Called when the window (Task) focus has changed. */
+-        void onTaskFocusChanged(
++        /** Called when this browser window gains or loses focus. */
++        void onBrowserWindowFocusChanged(
+                 JniPtr<NativeExtensionWindowControllerBridge> self, boolean hasFocus);
+ 
+         /**
+diff --git a/chrome/browser/ui/android/extensions/windowing/test/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeNativeUnitTestSupport.java b/chrome/browser/ui/android/extensions/windowing/test/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeNativeUnitTestSupport.java
+index 8e08a5f..77da013 100644
+--- a/chrome/browser/ui/android/extensions/windowing/test/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeNativeUnitTestSupport.java
++++ b/chrome/browser/ui/android/extensions/windowing/test/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeNativeUnitTestSupport.java
+@@ -67,7 +67,7 @@ final class ExtensionWindowControllerBridgeNativeUnitTestSupport {
+ 
+     @CalledByNative
+     private void invokeOnTaskFocusChanged(boolean hasFocus) {
+-        mExtensionWindowControllerBridge.onTaskFocusChanged(hasFocus);
++        mExtensionWindowControllerBridge.onBrowserWindowFocusChanged(hasFocus);
+     }
+ 
+     @CalledByNative
+diff --git a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/AndroidBrowserWindowObserverNotifier.java b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/AndroidBrowserWindowObserverNotifier.java
+index f75a6cb..da7b114 100644
+--- a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/AndroidBrowserWindowObserverNotifier.java
++++ b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/AndroidBrowserWindowObserverNotifier.java
+@@ -9,17 +9,22 @@ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.browser.ui.browser_window.AndroidBrowserWindowObserver.AndroidBrowserWindowInfo;
+ 
++import java.util.function.BiConsumer;
++
+ /**
+  * Notifies {@link AndroidBrowserWindowObserver}s of {@link AndroidBrowserWindow} lifecycle events.
+  */
+ @NullMarked
+ final class AndroidBrowserWindowObserverNotifier {
+     private final ObserverList<AndroidBrowserWindowObserver> mObservers = new ObserverList<>();
++    private final BiConsumer<AndroidBrowserWindow, Boolean> mOnFocusChanged;
+ 
+     /** The last active {@link AndroidBrowserWindow}. */
+     @Nullable private AndroidBrowserWindow mLastActiveBrowserWindow;
+ 
+-    AndroidBrowserWindowObserverNotifier() {}
++    AndroidBrowserWindowObserverNotifier(BiConsumer<AndroidBrowserWindow, Boolean> onFocusChanged) {
++        mOnFocusChanged = onFocusChanged;
++    }
+ 
+     void addObserver(AndroidBrowserWindowObserver observer) {
+         mObservers.addObserver(observer);
+@@ -33,6 +38,10 @@ final class AndroidBrowserWindowObserverNotifier {
+         return mObservers.hasObserver(observer);
+     }
+ 
++    @Nullable AndroidBrowserWindow getActiveBrowserWindow() {
++        return mLastActiveBrowserWindow;
++    }
++
+     void notifyBrowserWindowAdded(AndroidBrowserWindow window) {
+         long ptr = window.getOrCreateLegacyNativePtr();
+         var windowInfo =
+@@ -73,6 +82,7 @@ final class AndroidBrowserWindowObserverNotifier {
+             for (var observer : mObservers) {
+                 observer.onBrowserWindowDeactivated(windowInfo);
+             }
++            mOnFocusChanged.accept(mLastActiveBrowserWindow, false);
+         }
+         mLastActiveBrowserWindow = activeWindow;
+         if (mLastActiveBrowserWindow != null && mLastActiveBrowserWindow.getNativePtr() != null) {
+@@ -84,6 +94,7 @@ final class AndroidBrowserWindowObserverNotifier {
+             for (var observer : mObservers) {
+                 observer.onBrowserWindowActivated(windowInfo);
+             }
++            mOnFocusChanged.accept(mLastActiveBrowserWindow, true);
+         }
+     }
+ }
+diff --git a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImpl.java b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImpl.java
+index f973030..03d8420 100644
+--- a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImpl.java
++++ b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImpl.java
+@@ -357,7 +357,7 @@ final class ChromeAndroidTaskImpl
+     private final Callback<TabModel> mOnTabModelSelectedCallback = this::onTabModelSelected;
+ 
+     private final AndroidBrowserWindowObserverNotifier mAndroidBrowserWindowObserverNotifier =
+-            new AndroidBrowserWindowObserverNotifier();
++            new AndroidBrowserWindowObserverNotifier(this::notifyBrowserWindowFocusChanged);
+ 
+     /**
+      * {@link View.OnLayoutChangeListener} for the top {@link Activity}'s decor {@link View}.
+@@ -457,7 +457,14 @@ final class ChromeAndroidTaskImpl
+             mChromeAndroidTaskImpl.removeAllFeaturesForTabModel(incognitoModel);
+             var incognitoProfile = incognitoModel.getProfile();
+             if (incognitoProfile != null) {
+-                mChromeAndroidTaskImpl.removeAllFeaturesForProfile(incognitoProfile);
++                var activityWindowAndroid =
++                        mInternalActivityScopedObjects
++                                .mActivityScopedObjects
++                                .mActivityWindowAndroid;
++                mChromeAndroidTaskImpl.removeFeaturesIf(
++                        key ->
++                                key.mProfile == incognitoProfile
++                                        && key.mActivityWindowAndroid == activityWindowAndroid);
+                 var browserWindow =
+                         mInternalActivityScopedObjects.mAndroidBrowserWindows.get(incognitoProfile);
+                 if (browserWindow != null) {
+@@ -771,6 +778,10 @@ final class ChromeAndroidTaskImpl
+         mFeatures.put(featureKey, feature);
+ 
+         feature.onAddedToTask(createInitInfo(featureKey));
++        var activeWindow = mAndroidBrowserWindowObserverNotifier.getActiveBrowserWindow();
++        if (activeWindow != null && featureMatchesWindow(featureKey, activeWindow)) {
++            feature.onBrowserWindowFocusChanged(true);
++        }
+ 
+         // Invoke ChromeAndroidTaskFeature#onTabModelSelected() with the current TabModel.
+         var internalActivityScopedObjects = mActivityScopedObjectsDeque.peekFirst();
+@@ -966,25 +977,10 @@ final class ChromeAndroidTaskImpl
+ 
+     boolean isBrowserWindowActive(AndroidBrowserWindow browserWindow) {
+         ThreadUtils.assertOnUiThread();
+-        if (!isActive()) {
+-            return false;
+-        }
+-        var internalActivityScopedObjects = mActivityScopedObjectsDeque.peekFirst();
+-        if (internalActivityScopedObjects == null
+-                || internalActivityScopedObjects.mAndroidBrowserWindows.size() <= 1) {
+-            return true;
+-        }
+-        var tabModel =
+-                internalActivityScopedObjects.mActivityScopedObjects.mTabModelSelector
+-                        .getCurrentModel();
+-        if (tabModel == null) {
+-            return true;
+-        }
+-        var profile = tabModel.getProfile();
+-        if (profile == null) {
+-            return false;
++        if (browserWindow == mPendingBrowserWindow) {
++            return isActive();
+         }
+-        return internalActivityScopedObjects.mAndroidBrowserWindows.get(profile) == browserWindow;
++        return browserWindow == getActiveBrowserWindow();
+     }
+ 
+     @Override
+@@ -1958,6 +1954,20 @@ final class ChromeAndroidTaskImpl
+         mState = State.IDLE;
+     }
+ 
++    private static boolean featureMatchesWindow(
++            ChromeAndroidTaskFeatureKey key, AndroidBrowserWindow window) {
++        return key.mProfile == window.getProfile()
++                && key.mActivityWindowAndroid == window.getActivityWindowAndroid();
++    }
++
++    private void notifyBrowserWindowFocusChanged(AndroidBrowserWindow window, boolean hasFocus) {
++        for (var entry : mFeatures.entrySet()) {
++            if (featureMatchesWindow(entry.getKey(), window)) {
++                entry.getValue().onBrowserWindowFocusChanged(hasFocus);
++            }
++        }
++    }
++
+     private void onTabModelSelected(TabModel tabModel) {
+         for (var feature : mFeatures.values()) {
+             feature.onTabModelSelected(tabModel);
+diff --git a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImplUnitTest.java b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImplUnitTest.java
+index dd7514c..e14382b 100644
+--- a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImplUnitTest.java
++++ b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImplUnitTest.java
+@@ -3725,6 +3725,15 @@ public class ChromeAndroidTaskImplUnitTest {
+                 .thenReturn(true);
+         chromeAndroidTask.onTopResumedActivityChangedWithNative(true);
+ 
++        var windowAndroid = activityWindowAndroidMocks.mMockActivityWindowAndroid;
++        var regularFeature = mock(ChromeAndroidTaskFeature.class);
++        chromeAndroidTask.addFeature(
++                new ChromeAndroidTaskFeatureKey(
++                        ChromeAndroidTaskFeature.class,
++                        chromeAndroidTaskWithMockDeps.mMockProfile,
++                        windowAndroid),
++                () -> regularFeature);
++
+         var tabModelSelector =
+                 chromeAndroidTaskWithMockDeps.mActivityScopedObjects.mTabModelSelector;
+         var incognitoTabModel = (IncognitoTabModel) tabModelSelector.getModel(true);
+@@ -3739,6 +3748,11 @@ public class ChromeAndroidTaskImplUnitTest {
+         // Simulate creating incognito model while it is selected.
+         when(tabModelSelector.getCurrentModel()).thenReturn(incognitoTabModel);
+         incognitoObserverCaptor.getValue().onIncognitoModelCreated();
++        var incognitoFeature = mock(ChromeAndroidTaskFeature.class);
++        chromeAndroidTask.addFeature(
++                new ChromeAndroidTaskFeatureKey(
++                        ChromeAndroidTaskFeature.class, incognitoProfile, windowAndroid),
++                () -> incognitoFeature);
+ 
+         var normalWindowInfo =
+                 new AndroidBrowserWindowInfo(
+@@ -3770,6 +3784,17 @@ public class ChromeAndroidTaskImplUnitTest {
+         // Assert deactivated incognito window and activated normal window
+         verify(observer, times(1)).onBrowserWindowDeactivated(incognitoWindowInfo);
+         verify(observer, times(2)).onBrowserWindowActivated(normalWindowInfo);
++
++        var featureOrder = inOrder(regularFeature, incognitoFeature);
++        featureOrder.verify(regularFeature).onBrowserWindowFocusChanged(true);
++        featureOrder.verify(regularFeature).onBrowserWindowFocusChanged(false);
++        featureOrder.verify(incognitoFeature).onBrowserWindowFocusChanged(true);
++        featureOrder.verify(incognitoFeature).onBrowserWindowFocusChanged(false);
++        featureOrder.verify(regularFeature).onBrowserWindowFocusChanged(true);
++
++        incognitoObserverCaptor.getValue().didBecomeEmpty();
++        verify(incognitoFeature).onFeatureRemoved();
++        verify(regularFeature, never()).onFeatureRemoved();
+     }
+ 
+     @Test
+diff --git a/chrome/browser/ui/browser_window/public/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskFeature.java b/chrome/browser/ui/browser_window/public/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskFeature.java
+index 4f1103f..324c886 100644
+--- a/chrome/browser/ui/browser_window/public/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskFeature.java
++++ b/chrome/browser/ui/browser_window/public/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskFeature.java
+@@ -125,6 +125,11 @@ public interface ChromeAndroidTaskFeature {
+      */
+     default void onTaskFocusChanged(boolean hasFocus) {}
+ 
++    /**
++     * Called when the browser matching this feature's Profile and Activity gains or loses focus.
++     */
++    default void onBrowserWindowFocusChanged(boolean hasFocus) {}
++
+     /**
+      * Called by a {@link ChromeAndroidTask} when the Task visibility changes.
+      *
+-- 
+2.56.1
+

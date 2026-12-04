@@ -1,0 +1,1 @@
+Personal Chromium-based Android browser with extension support, built on Titanium and Vanadium.

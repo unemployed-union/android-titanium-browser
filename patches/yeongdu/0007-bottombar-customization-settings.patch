@@ -1,0 +1,662 @@
+From 61b82e66a1cc46e13a715bc0072fe0ea5e665d40 Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Thu, 3 Dec 2026 21:59:30 +0900
+Subject: [PATCH] Add bottom toolbar customization settings for height,
+ buttons, order, and reset
+
+Keep top Back placement independent from bottom Back availability.
+---
+
+diff --git a/chrome/android/chrome_java_resources.gni b/chrome/android/chrome_java_resources.gni
+index c4151fe109..355ffda7ab 100644
+--- a/chrome/android/chrome_java_resources.gni
++++ b/chrome/android/chrome_java_resources.gni
+@@ -646,6 +646,7 @@ chrome_java_resources = [
+   "java/res/xml/ad_services_config.xml",
+   "java/res/xml/appearance_preferences.xml",
+   "java/res/xml/bookmark_bar_preferences.xml",
++  "java/res/xml/bottom_bar_preferences.xml",
+   "java/res/xml/bookmark_widget_info.xml",
+   "java/res/xml/clear_browsing_data_preferences.xml",
+   "java/res/xml/contextual_search_preferences.xml",
+diff --git a/chrome/android/chrome_java_sources.gni b/chrome/android/chrome_java_sources.gni
+index 43fa12e48d..c02b87921a 100644
+--- a/chrome/android/chrome_java_sources.gni
++++ b/chrome/android/chrome_java_sources.gni
+@@ -147,6 +147,7 @@ chrome_java_sources = [
+   "java/src/org/chromium/chrome/browser/app/xsurface_provider/ProcessScopeDependencyProviderFactoryImpl.java",
+   "java/src/org/chromium/chrome/browser/appearance/settings/AppearanceSettingsFragment.java",
+   "java/src/org/chromium/chrome/browser/appearance/settings/BookmarkBarSettingsFragment.java",
++  "java/src/org/chromium/chrome/browser/appearance/settings/BottomBarSettingsFragment.java",
+   "java/src/org/chromium/chrome/browser/appearance/settings/RadioButtonGroupBookmarkBarPreference.java",
+   "java/src/org/chromium/chrome/browser/appearance/settings/TabPositionCardContainer.java",
+   "java/src/org/chromium/chrome/browser/appearance/settings/TabPositionCardPreference.java",
+diff --git a/chrome/android/java/res/xml/appearance_preferences.xml b/chrome/android/java/res/xml/appearance_preferences.xml
+index c5449e8c46..c2c8b2e504 100644
+--- a/chrome/android/java/res/xml/appearance_preferences.xml
++++ b/chrome/android/java/res/xml/appearance_preferences.xml
+@@ -31,6 +31,12 @@ found in the LICENSE file.
+         android:title="@string/bottom_bar_setting_title"
+         android:summary="@string/bottom_bar_setting_summary" />
+ 
++    <org.chromium.components.browser_ui.settings.ChromeBasePreference
++        android:fragment="org.chromium.chrome.browser.appearance.settings.BottomBarSettingsFragment"
++        android:key="bottom_bar_customize"
++        android:order="3"
++        android:title="@string/bottom_bar_customize_title" />
++
+ <!--The following bookmarks bar settings preferences repeat
+ the same order, title and summary because they are mutually
+ exclusive options. -->
+diff --git a/chrome/android/java/res/xml/bottom_bar_preferences.xml b/chrome/android/java/res/xml/bottom_bar_preferences.xml
+new file mode 100644
+index 0000000000..db56da4e4d
+--- /dev/null
++++ b/chrome/android/java/res/xml/bottom_bar_preferences.xml
+@@ -0,0 +1,26 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++Copyright 2026 The Chromium Authors
++Use of this source code is governed by a BSD-style license that can be
++found in the LICENSE file.
++-->
++<PreferenceScreen
++    xmlns:android="http://schemas.android.com/apk/res/android">
++
++    <org.chromium.components.browser_ui.settings.ChromeBasePreference
++        android:key="bottom_bar_height"
++        android:order="0"
++        android:title="@string/bottom_bar_height_title" />
++
++    <PreferenceCategory
++        android:key="bottom_bar_buttons_category"
++        android:order="1"
++        android:title="@string/bottom_bar_buttons_category" />
++
++    <org.chromium.components.browser_ui.settings.ChromeBasePreference
++        android:key="bottom_bar_reset"
++        android:order="2"
++        android:title="@string/bottom_bar_reset_title"
++        android:summary="@string/bottom_bar_reset_summary" />
++
++</PreferenceScreen>
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/appearance/settings/AppearanceSettingsFragment.java b/chrome/android/java/src/org/chromium/chrome/browser/appearance/settings/AppearanceSettingsFragment.java
+index b77b5de1b7..b2038653b7 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/appearance/settings/AppearanceSettingsFragment.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/appearance/settings/AppearanceSettingsFragment.java
+@@ -56,6 +56,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
+     public static final String PREF_BOOKMARK_BAR = "bookmark_bar";
+     public static final String PREF_BOOKMARK_BAR_SWITCH = "bookmark_bar_switch";
+     public static final String PREF_BOTTOM_BAR_SWITCH = "bottom_bar_switch";
++    public static final String PREF_BOTTOM_BAR_CUSTOMIZE = "bottom_bar_customize";
+     public static final String PREF_HOMEPAGE = "homepage";
+     public static final String PREF_TOOLBAR_SHORTCUT = "toolbar_shortcut";
+     public static final String PREF_UI_THEME = "ui_theme";
+@@ -368,6 +369,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
+     private void initBottomBarPref() {
+         if (!BottomBarConfigUtils.shouldShowSettingsToggle(getContext())) {
+             removePreference(PREF_BOTTOM_BAR_SWITCH);
++            removePreference(PREF_BOTTOM_BAR_CUSTOMIZE);
+             return;
+         }
+         ChromeSwitchPreference bottomBarSwitch = findPreference(PREF_BOTTOM_BAR_SWITCH);
+@@ -380,6 +382,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
+                             enabled
+                                     ? USER_ACTION_BOTTOM_BAR_ENABLED
+                                     : USER_ACTION_BOTTOM_BAR_DISABLED);
++                    updateBottomBarCustomizePref(enabled);
+                     return true;
+                 });
+     }
+@@ -392,7 +395,20 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
+     private void updateBottomBarPref() {
+         ChromeSwitchPreference bottomBarSwitch = findPreference(PREF_BOTTOM_BAR_SWITCH);
+         if (bottomBarSwitch == null) return;
+-        bottomBarSwitch.setChecked(BottomBarConfigUtils.isBottomBarUserEnabled());
++        boolean enabled = BottomBarConfigUtils.isBottomBarUserEnabled();
++        bottomBarSwitch.setChecked(enabled);
++        updateBottomBarCustomizePref(enabled);
++    }
++
++    private void updateBottomBarCustomizePref(boolean bottomBarEnabled) {
++        Preference customizePref = findPreference(PREF_BOTTOM_BAR_CUSTOMIZE);
++        if (customizePref == null) return;
++        customizePref.setEnabled(bottomBarEnabled);
++        int heightDp = BottomBarConfigUtils.getBottomBarHeightDp();
++        customizePref.setSummary(
++                heightDp == BottomBarConfigUtils.COMFORTABLE_BOTTOM_BAR_HEIGHT_DP
++                        ? R.string.bottom_bar_height_56dp
++                        : R.string.bottom_bar_height_48dp);
+     }
+ 
+     private void removePreference(String prefKey) {
+@@ -558,6 +574,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
+ 
+                     if (!BottomBarConfigUtils.shouldShowSettingsToggle(context)) {
+                         indexData.removeEntryForKey(prefFragment, PREF_BOTTOM_BAR_SWITCH);
++                        indexData.removeEntryForKey(prefFragment, PREF_BOTTOM_BAR_CUSTOMIZE);
+                     }
+ 
+                     if (BottomBarConfigUtils.shouldMoveToolbarSettingsToAppearance(context)) {
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/appearance/settings/BottomBarSettingsFragment.java b/chrome/android/java/src/org/chromium/chrome/browser/appearance/settings/BottomBarSettingsFragment.java
+new file mode 100644
+index 0000000000..ce411dcf24
+--- /dev/null
++++ b/chrome/android/java/src/org/chromium/chrome/browser/appearance/settings/BottomBarSettingsFragment.java
+@@ -0,0 +1,275 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.appearance.settings;
++
++import android.content.Context;
++import android.os.Bundle;
++
++import androidx.annotation.StringRes;
++import androidx.appcompat.app.AlertDialog;
++import androidx.preference.Preference;
++import androidx.preference.PreferenceCategory;
++
++import org.chromium.base.supplier.MonotonicObservableSupplier;
++import org.chromium.base.supplier.ObservableSuppliers;
++import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.R;
++import org.chromium.chrome.browser.profiles.Profile;
++import org.chromium.chrome.browser.settings.ChromeBaseSettingsFragment;
++import org.chromium.chrome.browser.settings.search.ChromeBaseSearchIndexProvider;
++import org.chromium.chrome.browser.ui.bottombar.BottomBarConfigUtils;
++import org.chromium.components.browser_ui.settings.ChromeBasePreference;
++import org.chromium.components.browser_ui.settings.CustomDividerFragment;
++import org.chromium.components.browser_ui.settings.SettingsUtils;
++import org.chromium.components.browser_ui.settings.search.SettingsIndexData;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/** Fragment to customize bottom toolbar height, button set, and button ordering. */
++@NullMarked
++public class BottomBarSettingsFragment extends ChromeBaseSettingsFragment
++        implements CustomDividerFragment {
++
++    public static final String PREF_BOTTOM_BAR_HEIGHT = "bottom_bar_height";
++    public static final String PREF_BOTTOM_BAR_BUTTONS_CATEGORY = "bottom_bar_buttons_category";
++    public static final String PREF_BOTTOM_BAR_RESET = "bottom_bar_reset";
++
++    public static final ChromeBaseSearchIndexProvider SEARCH_INDEX_DATA_PROVIDER =
++            new ChromeBaseSearchIndexProvider(
++                    BottomBarSettingsFragment.class.getName(), R.xml.bottom_bar_preferences) {
++                @Override
++                public void updateDynamicPreferences(
++                        Context context, SettingsIndexData indexData, Profile profile) {
++                    String prefFragment = BottomBarSettingsFragment.class.getName();
++                    if (!BottomBarConfigUtils.shouldShowSettingsToggle(context)) {
++                        indexData.removeEntryForKey(prefFragment, PREF_BOTTOM_BAR_HEIGHT);
++                        indexData.removeEntryForKey(prefFragment, PREF_BOTTOM_BAR_BUTTONS_CATEGORY);
++                        indexData.removeEntryForKey(prefFragment, PREF_BOTTOM_BAR_RESET);
++                    }
++                }
++            };
++
++    private final SettableMonotonicObservableSupplier<String> mPageTitle =
++            ObservableSuppliers.createMonotonic();
++
++    @Override
++    public void onCreatePreferences(@Nullable Bundle savedInstanceState, @Nullable String rootKey) {
++        mPageTitle.set(getString(R.string.bottom_bar_customize_title));
++        SettingsUtils.addPreferencesFromResource(this, R.xml.bottom_bar_preferences);
++
++        Preference heightPref = findPreference(PREF_BOTTOM_BAR_HEIGHT);
++        if (heightPref != null) {
++            heightPref.setOnPreferenceClickListener(
++                    pref -> {
++                        showHeightDialog();
++                        return true;
++                    });
++        }
++
++        Preference resetPref = findPreference(PREF_BOTTOM_BAR_RESET);
++        if (resetPref != null) {
++            resetPref.setOnPreferenceClickListener(
++                    pref -> {
++                        BottomBarConfigUtils.resetBottomBarCustomization();
++                        refreshPreferences();
++                        return true;
++                    });
++        }
++
++        refreshPreferences();
++    }
++
++    @Override
++    public void onStart() {
++        super.onStart();
++        refreshPreferences();
++    }
++
++    @Override
++    public MonotonicObservableSupplier<String> getPageTitle() {
++        return mPageTitle;
++    }
++
++    @Override
++    public boolean hasDivider() {
++        return false;
++    }
++
++    @Override
++    public @AnimationType int getAnimationType() {
++        return AnimationType.PROPERTY;
++    }
++
++    private void refreshPreferences() {
++        updateHeightSummary();
++        rebuildButtonPreferences();
++    }
++
++    private void updateHeightSummary() {
++        Preference heightPref = findPreference(PREF_BOTTOM_BAR_HEIGHT);
++        if (heightPref == null) return;
++        int heightDp = BottomBarConfigUtils.getBottomBarHeightDp();
++        heightPref.setSummary(
++                heightDp == BottomBarConfigUtils.COMFORTABLE_BOTTOM_BAR_HEIGHT_DP
++                        ? R.string.bottom_bar_height_56dp
++                        : R.string.bottom_bar_height_48dp);
++    }
++
++    private void showHeightDialog() {
++        Context context = getContext();
++        if (context == null) return;
++        CharSequence[] items =
++                new CharSequence[] {
++                    context.getString(R.string.bottom_bar_height_48dp),
++                    context.getString(R.string.bottom_bar_height_56dp),
++                };
++        int checkedItem =
++                BottomBarConfigUtils.getBottomBarHeightDp()
++                                == BottomBarConfigUtils.COMFORTABLE_BOTTOM_BAR_HEIGHT_DP
++                        ? 1
++                        : 0;
++        new AlertDialog.Builder(context)
++                .setTitle(R.string.bottom_bar_height_title)
++                .setSingleChoiceItems(
++                        items,
++                        checkedItem,
++                        (dialog, which) -> {
++                            int chosenDp =
++                                    which == 1
++                                            ? BottomBarConfigUtils.COMFORTABLE_BOTTOM_BAR_HEIGHT_DP
++                                            : BottomBarConfigUtils.DEFAULT_BOTTOM_BAR_HEIGHT_DP;
++                            BottomBarConfigUtils.setBottomBarHeightDp(chosenDp);
++                            updateHeightSummary();
++                            dialog.dismiss();
++                        })
++                .setNegativeButton(R.string.cancel, null)
++                .show();
++    }
++
++    private void rebuildButtonPreferences() {
++        PreferenceCategory category = findPreference(PREF_BOTTOM_BAR_BUTTONS_CATEGORY);
++        Context context = getContext();
++        if (category == null || context == null) return;
++
++        category.removeAll();
++        category.setSummary(R.string.bottom_bar_buttons_hint);
++
++        List<String> active = new ArrayList<>(BottomBarConfigUtils.getConfiguredButtons());
++        int order = 0;
++
++        for (int i = 0; i < active.size(); i++) {
++            String buttonKey = active.get(i);
++            ChromeBasePreference pref = new ChromeBasePreference(context);
++            pref.setKey("bottom_bar_button_" + buttonKey);
++            pref.setOrder(order++);
++            pref.setTitle((i + 1) + ". " + context.getString(getButtonLabelRes(buttonKey)));
++            pref.setOnPreferenceClickListener(
++                    p -> {
++                        showButtonActionDialog(buttonKey);
++                        return true;
++                    });
++            category.addPreference(pref);
++        }
++
++        for (String buttonKey : BottomBarConfigUtils.ALL_CUSTOMIZABLE_BUTTONS) {
++            if (active.contains(buttonKey)) continue;
++            ChromeBasePreference pref = new ChromeBasePreference(context);
++            pref.setKey("bottom_bar_button_" + buttonKey);
++            pref.setOrder(order++);
++            pref.setTitle(context.getString(getButtonLabelRes(buttonKey)));
++            pref.setSummary(R.string.bottom_bar_button_hidden);
++            pref.setOnPreferenceClickListener(
++                    p -> {
++                        showButtonActionDialog(buttonKey);
++                        return true;
++                    });
++            category.addPreference(pref);
++        }
++    }
++
++    private void showButtonActionDialog(String buttonKey) {
++        Context context = getContext();
++        if (context == null) return;
++
++        List<String> active = new ArrayList<>(BottomBarConfigUtils.getConfiguredButtons());
++        int idx = active.indexOf(buttonKey);
++        boolean isVisible = idx >= 0;
++
++        List<String> optionLabels = new ArrayList<>();
++        List<Runnable> optionActions = new ArrayList<>();
++
++        if (isVisible) {
++            if (idx > 0) {
++                optionLabels.add(context.getString(R.string.bottom_bar_move_left));
++                optionActions.add(
++                        () -> {
++                            active.remove(idx);
++                            active.add(idx - 1, buttonKey);
++                            BottomBarConfigUtils.setConfiguredButtons(active);
++                            rebuildButtonPreferences();
++                        });
++            }
++            if (idx < active.size() - 1) {
++                optionLabels.add(context.getString(R.string.bottom_bar_move_right));
++                optionActions.add(
++                        () -> {
++                            active.remove(idx);
++                            active.add(idx + 1, buttonKey);
++                            BottomBarConfigUtils.setConfiguredButtons(active);
++                            rebuildButtonPreferences();
++                        });
++            }
++            if (active.size() > 1) {
++                optionLabels.add(context.getString(R.string.bottom_bar_hide_button));
++                optionActions.add(
++                        () -> {
++                            active.remove(idx);
++                            BottomBarConfigUtils.setConfiguredButtons(active);
++                            rebuildButtonPreferences();
++                        });
++            }
++        } else {
++            optionLabels.add(context.getString(R.string.bottom_bar_show_button));
++            optionActions.add(
++                    () -> {
++                        active.add(buttonKey);
++                        BottomBarConfigUtils.setConfiguredButtons(active);
++                        rebuildButtonPreferences();
++                    });
++        }
++
++        if (optionLabels.isEmpty()) return;
++
++        new AlertDialog.Builder(context)
++                .setTitle(getButtonLabelRes(buttonKey))
++                .setItems(
++                        optionLabels.toArray(new CharSequence[0]),
++                        (dialog, which) -> optionActions.get(which).run())
++                .setNegativeButton(R.string.cancel, null)
++                .show();
++    }
++
++    private static @StringRes int getButtonLabelRes(String buttonKey) {
++        switch (buttonKey) {
++            case BottomBarConfigUtils.BUTTON_BACK:
++                return R.string.bottom_bar_button_back;
++            case BottomBarConfigUtils.BUTTON_FORWARD:
++                return R.string.bottom_bar_button_forward;
++            case BottomBarConfigUtils.BUTTON_HOME:
++                return R.string.bottom_bar_button_home;
++            case BottomBarConfigUtils.BUTTON_TAB_SWITCHER:
++                return R.string.bottom_bar_button_tab_switcher;
++            case BottomBarConfigUtils.BUTTON_APP_MENU:
++                return R.string.bottom_bar_button_menu;
++            case BottomBarConfigUtils.BUTTON_NEW_TAB:
++                return R.string.bottom_bar_button_new_tab;
++            default:
++                return R.string.bottom_bar_customize_title;
++        }
++    }
++}
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/settings/SettingsFragmentRegistry.java b/chrome/android/java/src/org/chromium/chrome/browser/settings/SettingsFragmentRegistry.java
+index d3da1e02be..0b687741c5 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/settings/SettingsFragmentRegistry.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/settings/SettingsFragmentRegistry.java
+@@ -22,6 +22,7 @@ import org.chromium.chrome.browser.about_settings.AboutChromeSettings;
+ import org.chromium.chrome.browser.about_settings.LegalInformationSettings;
+ import org.chromium.chrome.browser.appearance.settings.AppearanceSettingsFragment;
+ import org.chromium.chrome.browser.appearance.settings.BookmarkBarSettingsFragment;
++import org.chromium.chrome.browser.appearance.settings.BottomBarSettingsFragment;
+ import org.chromium.chrome.browser.appearance.settings.TabPositionSettingsFragment;
+ import org.chromium.chrome.browser.autofill.settings.AndroidPaymentAppsFragment;
+ import org.chromium.chrome.browser.autofill.settings.AutofillAndPasswordsFragment;
+@@ -357,6 +358,7 @@ public class SettingsFragmentRegistry {
+         // Appearance
+         registerMapping("/appearance", AppearanceSettingsFragment.class);
+         registerMapping("/bookmarkBar", BookmarkBarSettingsFragment.class);
++        registerMapping("/bottomBar", BottomBarSettingsFragment.class);
+         registerMapping("/theme", ThemeSettingsFragment.class);
+         registerMapping("/toolbar", AdaptiveToolbarSettingsFragment.class)
+                 // The toolbar shortcut's "Edit shortcut" menu passes a snapshot of the toolbar's UI
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/settings/search/SearchIndexProviderRegistry.java b/chrome/android/java/src/org/chromium/chrome/browser/settings/search/SearchIndexProviderRegistry.java
+index bd7b054332..2cf19cc1c6 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/settings/search/SearchIndexProviderRegistry.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/settings/search/SearchIndexProviderRegistry.java
+@@ -9,6 +9,7 @@ import org.chromium.chrome.browser.about_settings.AboutChromeSettings;
+ import org.chromium.chrome.browser.about_settings.LegalInformationSettings;
+ import org.chromium.chrome.browser.appearance.settings.AppearanceSettingsFragment;
+ import org.chromium.chrome.browser.appearance.settings.BookmarkBarSettingsFragment;
++import org.chromium.chrome.browser.appearance.settings.BottomBarSettingsFragment;
+ import org.chromium.chrome.browser.appearance.settings.TabPositionSettingsFragment;
+ import org.chromium.chrome.browser.autofill.settings.AndroidPaymentAppsFragment;
+ import org.chromium.chrome.browser.autofill.settings.AutofillAndPasswordsFragment;
+@@ -118,6 +119,7 @@ public final class SearchIndexProviderRegistry {
+                     AndroidPaymentAppsFragment.SEARCH_INDEX_DATA_PROVIDER,
+                     AppearanceSettingsFragment.SEARCH_INDEX_DATA_PROVIDER,
+                     BookmarkBarSettingsFragment.SEARCH_INDEX_DATA_PROVIDER,
++                    BottomBarSettingsFragment.SEARCH_INDEX_DATA_PROVIDER,
+                     TabPositionSettingsFragment.SEARCH_INDEX_DATA_PROVIDER,
+                     AutofillAndPasswordsFragment.SEARCH_INDEX_DATA_PROVIDER,
+                     AutofillBuyNowPayLaterFragment.SEARCH_INDEX_DATA_PROVIDER,
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
+index 3008f49cf2..b78be8f53b 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
+@@ -2167,4 +2167,19 @@
+ <translation id="992745192656291733">탭 <ph name="TAB_COUNT" />개</translation>
+ <translation id="996149300115483134">피드 카드 메뉴가 닫힘</translation>
+ <translation id="99907655649633293"><ph name="TAB_TITLE" />, 시크릿 탭</translation>
++<translation id="5285561752265857078">하단 툴바 맞춤설정</translation>
++<translation id="2951958405786828531">하단 툴바 높이</translation>
++<translation id="1390742924570227957">48dp (기본값)</translation>
++<translation id="7679908196987639027">56dp (여유 있게)</translation>
++<translation id="6215508295588817949">버튼 구성 및 순서</translation>
++<translation id="2307364466169706638">버튼을 눌러 순서를 변경하거나 표시 여부를 전환하세요</translation>
++<translation id="6897341342232909480">왼쪽으로 이동</translation>
++<translation id="4202186506458631436">오른쪽으로 이동</translation>
++<translation id="302620147503052030">버튼 표시</translation>
++<translation id="220138918934036434">버튼 숨기기</translation>
++<translation id="2441719842399509963">기본 설정 복원</translation>
++<translation id="8467332495159180887">48dp 높이와 기본 버튼 순서로 복원합니다</translation>
++<translation id="932327136139879170">홈</translation>
++<translation id="1146264177127154961">탭 전환</translation>
++<translation id="3897092660631435901">메뉴</translation>
+ </translationbundle>
+\ No newline at end of file
+diff --git a/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp b/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp
+index d09c633a54..80c490d08d 100644
+--- a/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp
++++ b/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp
+@@ -47,4 +47,62 @@
+   <message name="IDS_WEBRTC_POLICY_DISABLE_NON_PROXIED_UDP" desc="Select value">
+     Disable non-proxied UDP
+   </message>
++  <!-- Bottom toolbar customization settings -->
++  <message name="IDS_BOTTOM_BAR_CUSTOMIZE_TITLE" desc="Title of bottom toolbar customization settings row">
++    Customize bottom toolbar
++  </message>
++  <message name="IDS_BOTTOM_BAR_HEIGHT_TITLE" desc="Title of bottom toolbar height setting">
++    Bottom toolbar height
++  </message>
++  <message name="IDS_BOTTOM_BAR_HEIGHT_48DP" desc="Label for 48dp default bottom toolbar height">
++    48dp (Default)
++  </message>
++  <message name="IDS_BOTTOM_BAR_HEIGHT_56DP" desc="Label for 56dp comfortable bottom toolbar height">
++    56dp (Comfortable)
++  </message>
++  <message name="IDS_BOTTOM_BAR_BUTTONS_CATEGORY" desc="Category title for bottom toolbar button customization">
++    Buttons and order
++  </message>
++  <message name="IDS_BOTTOM_BAR_BUTTONS_HINT" desc="Hint explaining how to reorder or toggle bottom toolbar buttons">
++    Tap a button to change its position or visibility
++  </message>
++  <message name="IDS_BOTTOM_BAR_MOVE_LEFT" desc="Action to move a bottom toolbar button left">
++    Move left
++  </message>
++  <message name="IDS_BOTTOM_BAR_MOVE_RIGHT" desc="Action to move a bottom toolbar button right">
++    Move right
++  </message>
++  <message name="IDS_BOTTOM_BAR_SHOW_BUTTON" desc="Action to show a hidden bottom toolbar button">
++    Show button
++  </message>
++  <message name="IDS_BOTTOM_BAR_HIDE_BUTTON" desc="Action to hide a visible bottom toolbar button">
++    Hide button
++  </message>
++  <message name="IDS_BOTTOM_BAR_BUTTON_HIDDEN" desc="Status text for a hidden bottom toolbar button">
++    Hidden
++  </message>
++  <message name="IDS_BOTTOM_BAR_RESET_TITLE" desc="Title of reset bottom toolbar settings preference">
++    Reset to defaults
++  </message>
++  <message name="IDS_BOTTOM_BAR_RESET_SUMMARY" desc="Summary of reset bottom toolbar settings preference">
++    Restore 48dp height and default button order
++  </message>
++  <message name="IDS_BOTTOM_BAR_BUTTON_BACK" desc="Label for Back button in bottom toolbar settings">
++    Back
++  </message>
++  <message name="IDS_BOTTOM_BAR_BUTTON_FORWARD" desc="Label for Forward button in bottom toolbar settings">
++    Forward
++  </message>
++  <message name="IDS_BOTTOM_BAR_BUTTON_HOME" desc="Label for Home button in bottom toolbar settings">
++    Home
++  </message>
++  <message name="IDS_BOTTOM_BAR_BUTTON_TAB_SWITCHER" desc="Label for Tab switcher button in bottom toolbar settings">
++    Tab switcher
++  </message>
++  <message name="IDS_BOTTOM_BAR_BUTTON_MENU" desc="Label for Menu button in bottom toolbar settings">
++    Menu
++  </message>
++  <message name="IDS_BOTTOM_BAR_BUTTON_NEW_TAB" desc="Label for New tab button in bottom toolbar settings">
++    New tab
++  </message>
+ </grit-part>
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+index df7c19a63d..a765d01256 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+@@ -7,6 +7,7 @@ package org.chromium.chrome.browser.toolbar;
+ import static org.chromium.build.NullUtil.assertNonNull;
+ import static org.chromium.build.NullUtil.assumeNonNull;
+ import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.ADAPTIVE_TOOLBAR_CUSTOMIZATION_SETTINGS;
++import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.BOTTOM_BAR_BUTTON_ORDER;
+ 
+ import android.app.Activity;
+ import android.content.ComponentCallbacks;
+@@ -460,6 +461,8 @@ public class ToolbarManager
+     private @MonotonicNonNull TabSwitcherActionProvider mTabSwitcherActionProvider;
+     private @MonotonicNonNull BackButtonCoordinator mBackButtonCoordinator;
+     private @MonotonicNonNull ForwardButtonCoordinator mForwardButtonCoordinator;
++    private final SharedPreferences.OnSharedPreferenceChangeListener mBottomBarOrderListener =
++            this::onBottomBarOrderChanged;
+     private @Nullable PropertyModel mBottomBarBackModel;
+     private @Nullable PropertyModel mBottomBarForwardModel;
+     private @Nullable Callback<View> mBottomBarBackCallback;
+@@ -2582,6 +2585,7 @@ public class ToolbarManager
+         // Use the state from activity creation; the activity recreates if it changes later.
+         if (mBottomBarHostManager != null) {
+             enableBottomBar();
++            observeBottomBarOrder(/* observe= */ true);
+         } else if (BottomBarConfigUtils.isBottomBarEligible(mActivity)
+                 && BottomBarConfigUtils.isEducationEnabled()) {
+             mBottomBarEducationDialogCoordinator =
+@@ -2666,6 +2670,24 @@ public class ToolbarManager
+         }
+     }
+ 
++    @SuppressWarnings("UseSharedPreferencesManagerFromChromeCheck")
++    private void observeBottomBarOrder(boolean observe) {
++        SharedPreferences prefs = ContextUtils.getAppSharedPreferences();
++        if (observe) {
++            prefs.registerOnSharedPreferenceChangeListener(mBottomBarOrderListener);
++        } else {
++            prefs.unregisterOnSharedPreferenceChangeListener(mBottomBarOrderListener);
++        }
++    }
++
++    private void onBottomBarOrderChanged(SharedPreferences prefs, @Nullable String key) {
++        if (mIsDestroyed || !BOTTOM_BAR_BUTTON_ORDER.equals(key)) return;
++        mToolbar.updateButtonVisibility();
++        if (mLocationBar instanceof LocationBarCoordinator coordinator) {
++            coordinator.updateButtonVisibility();
++        }
++    }
++
+     private void enableBottomBar() {
+         View bottomAppBarContainer =
+                 ((ViewStub) mActivity.findViewById(R.id.bottom_app_bar_container_stub)).inflate();
+@@ -3096,6 +3118,7 @@ public class ToolbarManager
+     public void destroy() {
+         if (mIsDestroyed) return;
+         mIsDestroyed = true;
++        if (mBottomBarHostManager != null) observeBottomBarOrder(/* observe= */ false);
+ 
+         if (mBottomBarEducationDialogCoordinator != null) {
+             mBottomBarEducationDialogCoordinator.destroy();
+diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
+index c73d396e72..7e72afadc2 100644
+--- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
++++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
+@@ -2315,6 +2315,7 @@ public class LocationBarMediator
+ 
+         boolean showBackButton =
+                 ToolbarVariationUtils.isToolbarUiRefactorEnabled(mContext)
++                        && ToolbarVariationUtils.shouldShowTopBackButton(mContext)
+                         && ToolbarVariationUtils.shouldBackButtonBeInOmnibox()
+                         && !mMiniOriginMode
+                         && !mUrlHasFocus
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarVariationUtils.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarVariationUtils.java
+index ef1189dbe4..018f717d71 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarVariationUtils.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarVariationUtils.java
+@@ -18,9 +18,13 @@ public final class ToolbarVariationUtils {
+ 
+     /** Whether the back button should be in the omnibox. */
+     public static boolean shouldBackButtonBeInOmnibox() {
+-        // Hide the duplicate top-omnibox back button when Back is placed on the bottom bar.
+-        return !ChromeFeatureList.sAndroidBottomBarKeepAppMenuInToolbar.getValue()
+-                && !BottomBarConfigUtils.isBackButtonOnBottomBar();
++        return !ChromeFeatureList.sAndroidBottomBarKeepAppMenuInToolbar.getValue();
++    }
++
++    /** Whether the existing top toolbar placement should provide page navigation Back. */
++    public static boolean shouldShowTopBackButton(Context context) {
++        return !BottomBarConfigUtils.isBottomBarEnabled(context)
++                || !BottomBarConfigUtils.isBackButtonOnBottomBar();
+     }
+ 
+     /** Whether the app menu should be in the toolbar. */
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarPhone.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarPhone.java
+index 74b891b55e..c5e2b61999 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarPhone.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarPhone.java
+@@ -2143,6 +2143,7 @@ public class ToolbarPhone extends ToolbarLayout
+ 
+     private boolean shouldShowBackButtonOutside() {
+         return mIsToolbarUiRefactorEnabled
++                && ToolbarVariationUtils.shouldShowTopBackButton(getContext())
+                 && !ToolbarVariationUtils.shouldBackButtonBeInOmnibox()
+                 && !isLocationBarShownInNtp()
+                 && !urlHasFocus();
+-- 
+2.56.1

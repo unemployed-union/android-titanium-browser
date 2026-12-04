@@ -1,0 +1,243 @@
+From 86c1540b0d3e7a2d2e55d4254d8f26339f0e5d1e Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Thu, 3 Dec 2026 21:54:48 +0900
+Subject: [PATCH] Enable independent Android bottom bar and hide duplicate
+ omnibox back button
+
+---
+ .../flags/android/chrome_feature_list.cc      |   2 +-
+ .../browser/flags/ChromeFeatureList.java      |   4 +-
+ .../preferences/ChromePreferenceKeys.java     |   8 ++
+ .../ui/bottombar/BottomBarConfigUtils.java    | 122 +++++++++++++++++-
+ .../toolbar/ToolbarVariationUtils.java        |   5 +-
+ 5 files changed, 131 insertions(+), 10 deletions(-)
+
+diff --git a/chrome/browser/flags/android/chrome_feature_list.cc b/chrome/browser/flags/android/chrome_feature_list.cc
+index 608b9a66d7..4c1de52913 100644
+--- a/chrome/browser/flags/android/chrome_feature_list.cc
++++ b/chrome/browser/flags/android/chrome_feature_list.cc
+@@ -683,7 +683,7 @@ BASE_FEATURE(kAndroidAutoProjected, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidAutofillPrefObserver, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidBeforeUnloadSupport, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidBookmarkBarDragDrop, base::FEATURE_DISABLED_BY_DEFAULT);
+-BASE_FEATURE(kAndroidBottomBar, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE(kAndroidBottomBar, base::FEATURE_ENABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidBricksNativePage, base::FEATURE_DISABLED_BY_DEFAULT);
+ // When enabled, the "Close all tabs" action in the tab switcher (GTS/Hub) leaves
+ // pinned tabs open, and the confirmation dialog offers an opt-in checkbox to close
+diff --git a/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java b/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
+index b792fd9db2..e32bdf20d7 100644
+--- a/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
++++ b/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
+@@ -964,7 +964,7 @@ public abstract class ChromeFeatureList {
+     public static final CachedFlag sAndroidAutoProjected =
+             newCachedFlag(ANDROID_AUTO_PROJECTED, false);
+     public static final CachedFlag sAndroidBottomBar =
+-            newCachedFlag(ANDROID_BOTTOM_BAR, false, /* defaultValueInTests= */ true);
++            newCachedFlag(ANDROID_BOTTOM_BAR, true, /* defaultValueInTests= */ true);
+     public static final CachedFlag sAndroidDesktopWebUiHistory =
+             newCachedFlag(
+                     ANDROID_DESKTOP_WEB_UI_HISTORY,
+@@ -2030,7 +2030,7 @@ public abstract class ChromeFeatureList {
+     public static final BooleanCachedFeatureParam sAndroidBottomBarShowUpdateBadge =
+             newBooleanCachedFeatureParam(ANDROID_BOTTOM_BAR, "show_update_badge", true);
+     public static final IntCachedFeatureParam sAndroidBottomBarHeightDp =
+-            newIntCachedFeatureParam(ANDROID_BOTTOM_BAR, "bottom_bar_height_dp", 56);
++            newIntCachedFeatureParam(ANDROID_BOTTOM_BAR, "bottom_bar_height_dp", 48);
+     // go/keep-sorted end
+ 
+     public static final BooleanCachedFeatureParam sAndroidVerticalTabsBlockDrawOnColdStart =
+diff --git a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
+index 5e8888d3d2..1eab92c8fe 100644
+--- a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
++++ b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
+@@ -141,6 +141,12 @@ public final class ChromePreferenceKeys {
+     public static final String BOTTOM_BAR_GLIC_BUTTON_ENABLED =
+             "Chrome.BottomBar.GlicButtonEnabled";
+ 
++    /** Configured height (dp) of the bottom toolbar (48 or 56). */
++    public static final String BOTTOM_BAR_HEIGHT_DP = "Chrome.BottomBar.HeightDp";
++
++    /** Ordered comma-separated list of visible bottom toolbar button keys. */
++    public static final String BOTTOM_BAR_BUTTON_ORDER = "Chrome.BottomBar.ButtonOrder";
++
+     /** Whether Chrome is set as the default browser. Default value is false. */
+     public static final String CHROME_DEFAULT_BROWSER = "applink.chrome_default_browser";
+ 
+@@ -1192,6 +1198,8 @@ public final class ChromePreferenceKeys {
+                 BOOKMARKS_VISUALS_PREF,
+                 BOTTOM_BAR_ENABLED,
+                 BOTTOM_BAR_GLIC_BUTTON_ENABLED,
++                BOTTOM_BAR_HEIGHT_DP,
++                BOTTOM_BAR_BUTTON_ORDER,
+                 CLIPBOARD_SHARED_URI,
+                 CLIPBOARD_SHARED_URI_TIMESTAMP,
+                 CLOUD_MANAGEMENT_CLIENT_ID,
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
+index 1039e59e0c..fc046e4759 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
+@@ -5,8 +5,16 @@
+ package org.chromium.chrome.browser.ui.bottombar;
+ 
+ import android.content.Context;
++import android.text.TextUtils;
+ 
+ import org.chromium.base.DeviceInfo;
++
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.Collections;
++import java.util.LinkedHashSet;
++import java.util.List;
++import java.util.Set;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.browser.flags.ChromeFeatureList;
+@@ -21,9 +29,36 @@ import org.chromium.ui.base.DeviceFormFactor;
+ /** Utility class for determining the configuration of the bottom bar. */
+ @NullMarked
+ public class BottomBarConfigUtils {
+-    public static final int DEFAULT_BOTTOM_BAR_HEIGHT_DP = 56;
++    public static final int DEFAULT_BOTTOM_BAR_HEIGHT_DP = 48;
++    public static final int COMFORTABLE_BOTTOM_BAR_HEIGHT_DP = 56;
+     public static final int MIN_BOTTOM_BAR_HEIGHT_DP = 48;
+-    public static final int MAX_BOTTOM_BAR_HEIGHT_DP = 60;
++    public static final int MAX_BOTTOM_BAR_HEIGHT_DP = 56;
++
++    public static final String BUTTON_BACK = "back";
++    public static final String BUTTON_FORWARD = "forward";
++    public static final String BUTTON_HOME = "home";
++    public static final String BUTTON_TAB_SWITCHER = "tab_switcher";
++    public static final String BUTTON_APP_MENU = "app_menu";
++    public static final String BUTTON_NEW_TAB = "new_tab";
++
++    public static final List<String> ALL_CUSTOMIZABLE_BUTTONS =
++            Collections.unmodifiableList(
++                    Arrays.asList(
++                            BUTTON_BACK,
++                            BUTTON_FORWARD,
++                            BUTTON_HOME,
++                            BUTTON_TAB_SWITCHER,
++                            BUTTON_APP_MENU,
++                            BUTTON_NEW_TAB));
++
++    public static final List<String> DEFAULT_BUTTON_ORDER =
++            Collections.unmodifiableList(
++                    Arrays.asList(
++                            BUTTON_BACK,
++                            BUTTON_FORWARD,
++                            BUTTON_HOME,
++                            BUTTON_TAB_SWITCHER,
++                            BUTTON_APP_MENU));
+ 
+     private BottomBarConfigUtils() {}
+ 
+@@ -119,9 +154,86 @@ public class BottomBarConfigUtils {
+      * #MIN_BOTTOM_BAR_HEIGHT_DP}, {@link #MAX_BOTTOM_BAR_HEIGHT_DP}]).
+      */
+     public static int getBottomBarHeightDp() {
+-        int heightDp = ChromeFeatureList.sAndroidBottomBarHeightDp.getValue();
+-        if (heightDp <= 0) return DEFAULT_BOTTOM_BAR_HEIGHT_DP;
+-        return Math.clamp(heightDp, MIN_BOTTOM_BAR_HEIGHT_DP, MAX_BOTTOM_BAR_HEIGHT_DP);
++        int prefHeightDp =
++                ChromeSharedPreferences.getInstance()
++                        .readInt(
++                                ChromePreferenceKeys.BOTTOM_BAR_HEIGHT_DP,
++                                DEFAULT_BOTTOM_BAR_HEIGHT_DP);
++        if (prefHeightDp == COMFORTABLE_BOTTOM_BAR_HEIGHT_DP) {
++            return COMFORTABLE_BOTTOM_BAR_HEIGHT_DP;
++        }
++        return DEFAULT_BOTTOM_BAR_HEIGHT_DP;
++    }
++
++    /** Persists the user's chosen bottom bar height (48dp or 56dp). */
++    public static void setBottomBarHeightDp(int heightDp) {
++        int normalized =
++                heightDp == COMFORTABLE_BOTTOM_BAR_HEIGHT_DP
++                        ? COMFORTABLE_BOTTOM_BAR_HEIGHT_DP
++                        : DEFAULT_BOTTOM_BAR_HEIGHT_DP;
++        ChromeSharedPreferences.getInstance()
++                .writeInt(ChromePreferenceKeys.BOTTOM_BAR_HEIGHT_DP, normalized);
++    }
++
++    /**
++     * Returns the user's ordered list of visible bottom toolbar buttons.
++     * Defaults to Back, Forward, Home, Tab Switcher, App Menu on fresh installs.
++     */
++    public static List<String> getConfiguredButtons() {
++        String raw =
++                ChromeSharedPreferences.getInstance()
++                        .readString(ChromePreferenceKeys.BOTTOM_BAR_BUTTON_ORDER, null);
++        if (TextUtils.isEmpty(raw)) {
++            return DEFAULT_BUTTON_ORDER;
++        }
++        Set<String> valid = new LinkedHashSet<>();
++        for (String token : raw.split(",")) {
++            String trimmed = token.trim();
++            if (ALL_CUSTOMIZABLE_BUTTONS.contains(trimmed)) {
++                valid.add(trimmed);
++            }
++        }
++        if (valid.isEmpty()) {
++            return DEFAULT_BUTTON_ORDER;
++        }
++        return Collections.unmodifiableList(new ArrayList<>(valid));
++    }
++
++    /** Saves the user's ordered list of visible bottom toolbar buttons. */
++    public static void setConfiguredButtons(List<String> buttons) {
++        Set<String> valid = new LinkedHashSet<>();
++        for (String button : buttons) {
++            if (ALL_CUSTOMIZABLE_BUTTONS.contains(button)) {
++                valid.add(button);
++            }
++        }
++        if (valid.isEmpty()) {
++            valid.addAll(DEFAULT_BUTTON_ORDER);
++        }
++        ChromeSharedPreferences.getInstance()
++                .writeString(
++                        ChromePreferenceKeys.BOTTOM_BAR_BUTTON_ORDER,
++                        TextUtils.join(",", valid));
++    }
++
++    /** Returns whether the given customizable button key is currently enabled. */
++    public static boolean isButtonConfigured(String buttonKey) {
++        return getConfiguredButtons().contains(buttonKey);
++    }
++
++    /** Returns whether Back is currently placed on the bottom toolbar. */
++    public static boolean isBackButtonOnBottomBar() {
++        return isButtonConfigured(BUTTON_BACK);
++    }
++
++    /**
++     * Resets bottom toolbar height (48dp) and button order (Back, Forward, Home,
++     * Tab Switcher, App Menu) to defaults without altering other preferences.
++     */
++    public static void resetBottomBarCustomization() {
++        ChromeSharedPreferences.getInstance().removeKey(ChromePreferenceKeys.BOTTOM_BAR_HEIGHT_DP);
++        ChromeSharedPreferences.getInstance()
++                .removeKey(ChromePreferenceKeys.BOTTOM_BAR_BUTTON_ORDER);
+     }
+ 
+     /** Whether to include the app menu button in the bottom bar if the flag is enabled. */
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarVariationUtils.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarVariationUtils.java
+index 9a3b3295be..ef1189dbe4 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarVariationUtils.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarVariationUtils.java
+@@ -18,8 +18,9 @@ public final class ToolbarVariationUtils {
+ 
+     /** Whether the back button should be in the omnibox. */
+     public static boolean shouldBackButtonBeInOmnibox() {
+-        // Returns true if app menu is not kept in toolbar (Arm 1A).
+-        return !ChromeFeatureList.sAndroidBottomBarKeepAppMenuInToolbar.getValue();
++        // Hide the duplicate top-omnibox back button when Back is placed on the bottom bar.
++        return !ChromeFeatureList.sAndroidBottomBarKeepAppMenuInToolbar.getValue()
++                && !BottomBarConfigUtils.isBackButtonOnBottomBar();
+     }
+ 
+     /** Whether the app menu should be in the toolbar. */
+-- 
+2.56.1

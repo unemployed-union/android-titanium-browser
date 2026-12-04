@@ -1,0 +1,87 @@
+From 266f4ea59d2f7ee315e64f911932ae287202a294 Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Thu, 3 Dec 2026 21:27:14 +0900
+Subject: [PATCH] Separate the APK revision from the Chromium runtime version
+
+Keep the Vanadium extended version in the Android package metadata and
+display the personal revision in About. Chromium's native version consumers
+must receive the source version when the package adds a numeric revision.
+
+---
+ base/version_info/version_info.cc                     | 14 +++++++++++++-
+ base/version_info/version_info_values.h.version       |  4 ----
+ .../browser/about_settings/AboutChromeSettings.java   | 12 ++++++++++++
+ 3 files changed, 25 insertions(+), 5 deletions(-)
+
+diff --git a/base/version_info/version_info.cc b/base/version_info/version_info.cc
+--- a/base/version_info/version_info.cc
++++ b/base/version_info/version_info.cc
+@@ -13,6 +13,7 @@
+ 
+ #if BUILDFLAG(IS_ANDROID)
+ #include "base/android/apk_info.h"
++#include "base/strings/string_util.h"
+ #endif
+ 
+ namespace version_info {
+@@ -19,7 +20,18 @@ namespace version_info {
+ 
+ #if BUILDFLAG(IS_ANDROID)
+ std::string_view GetVersionNumber() {
+-  return base::android::apk_info::package_version_name();
++  const std::string_view package_version =
++      base::android::apk_info::package_version_name();
++  // Vanadium appends a numeric APK revision to the Chromium source version.
++  constexpr std::string_view kVersionPrefix = PRODUCT_VERSION ".";
++  if (package_version.starts_with(kVersionPrefix)) {
++    const std::string_view revision =
++        package_version.substr(kVersionPrefix.size());
++    if (!revision.empty() && base::ContainsOnlyChars(revision, "0123456789")) {
++      return PRODUCT_VERSION;
++    }
++  }
++  return package_version;
+ }
+ #endif
+ 
+diff --git a/base/version_info/version_info_values.h.version b/base/version_info/version_info_values.h.version
+--- a/base/version_info/version_info_values.h.version
++++ b/base/version_info/version_info_values.h.version
+@@ -5,12 +5,8 @@
+ #ifndef BASE_VERSION_INFO_VERSION_INFO_VALUES_H_
+ #define BASE_VERSION_INFO_VERSION_INFO_VALUES_H_
+ 
+-#include "build/build_config.h"
+-
+ #define PRODUCT_NAME "@PRODUCT_FULLNAME@"
+-#if !BUILDFLAG(IS_ANDROID)
+ #define PRODUCT_VERSION "@MAJOR@.@MINOR@.@BUILD@.@PATCH@"
+-#endif
+ #define LAST_CHANGE "@LASTCHANGE@"
+ #define IS_OFFICIAL_BUILD @OFFICIAL_BUILD@
+ 
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/about_settings/AboutChromeSettings.java b/chrome/android/java/src/org/chromium/chrome/browser/about_settings/AboutChromeSettings.java
+index 1bcefc40e4..f53e36fd20 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/about_settings/AboutChromeSettings.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/about_settings/AboutChromeSettings.java
+@@ -105,6 +105,18 @@ public class AboutChromeSettings extends ChromeBaseSettingsFragment
+      */
+     public static String getApplicationVersion(Context context, String version) {
+         if (VersionInfo.isOfficialBuild()) {
++            try {
++                PackageInfo info =
++                        context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
++                if (info.versionName != null) {
++                    String[] parts = info.versionName.split("\\.");
++                    if (parts.length == 5 && !"0".equals(parts[4])) {
++                        return version + " (r" + parts[4] + ")";
++                    }
++                }
++            } catch (NameNotFoundException e) {
++                // Fall back to base Chromium version string.
++            }
+             return version;
+         }
+ 
+-- 
+2.56.1

@@ -1,0 +1,477 @@
+From abab4a04fc7326c807c8f26dd21111c000e2fddf Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Fri, 4 Dec 2026 11:02:18 +0900
+Subject: [PATCH] Keep Hub search stable for empty incognito panes
+
+Use the existing tab search layout for an empty incognito model
+without starting a profile-backed search. Require an existing OTR
+profile when a Hub search activity starts with incognito tabs.
+---
+ .../IncognitoTabSwitcherPane.java             | 37 ++++++----
+ .../TabSearchOverlayCoordinator.java          | 69 ++++++++++++++++++-
+ .../browser/searchwidget/SearchActivity.java  | 11 +++
+ .../org/chromium/chrome/browser/hub/Pane.java |  6 +-
+ .../browser/hub/HubToolbarMediator.java       | 48 ++++++-------
+ .../browser/hub/HubToolbarProperties.java     |  4 +-
+ .../chrome/browser/hub/HubToolbarView.java    | 19 +++--
+ .../browser/hub/HubToolbarViewBinder.java     |  6 +-
+ 8 files changed, 146 insertions(+), 54 deletions(-)
+
+diff --git a/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/IncognitoTabSwitcherPane.java b/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/IncognitoTabSwitcherPane.java
+index e8ffab2..447267f 100644
+--- a/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/IncognitoTabSwitcherPane.java
++++ b/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/IncognitoTabSwitcherPane.java
+@@ -6,6 +6,7 @@ package org.chromium.chrome.browser.tasks.tab_management;
+ 
+ import static org.chromium.build.NullUtil.assumeNonNull;
+ 
++import android.app.Dialog;
+ import android.content.Context;
+ import android.content.res.ColorStateList;
+ import android.graphics.drawable.Drawable;
+@@ -24,8 +25,8 @@ import android.widget.TextView;
+ import androidx.annotation.IntDef;
+ import androidx.appcompat.content.res.AppCompatResources;
+ import androidx.core.content.ContextCompat;
+-import androidx.core.graphics.drawable.DrawableCompat;
+ import androidx.core.graphics.Insets;
++import androidx.core.graphics.drawable.DrawableCompat;
+ import androidx.core.view.ViewCompat;
+ import androidx.core.view.WindowInsetsCompat;
+ 
+@@ -33,9 +34,7 @@ import org.chromium.base.Callback;
+ import org.chromium.base.CallbackController;
+ import org.chromium.base.supplier.MonotonicObservableSupplier;
+ import org.chromium.base.supplier.NonNullObservableSupplier;
+-import org.chromium.base.supplier.ObservableSuppliers;
+ import org.chromium.base.supplier.OneshotSupplier;
+-import org.chromium.base.supplier.SettableNonNullObservableSupplier;
+ import org.chromium.base.supplier.SupplierUtils;
+ import org.chromium.base.task.PostTask;
+ import org.chromium.base.task.TaskTraits;
+@@ -95,10 +94,7 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+ 
+     private static final long EMPTY_NEW_TAB_CLICK_DEBOUNCE_MS = 500L;
+ 
+-    private final SettableNonNullObservableSupplier<Boolean> mEmptyIncognitoSupplier =
+-            ObservableSuppliers.createNonNull(true);
+-    private final Callback<Integer> mTabCountObserver =
+-            count -> mEmptyIncognitoSupplier.set(count == 0);
++    private @Nullable Dialog mEmptyTabSearchDialog;
+ 
+     private final IncognitoTabModelObserver mIncognitoTabModelObserver =
+             new IncognitoTabModelObserver() {
+@@ -246,10 +242,10 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+ 
+     @Override
+     public void destroy() {
++        dismissEmptyTabSearch();
+         super.destroy();
+         IncognitoTabModel incognitoTabModel = getIncognitoTabModel();
+         if (incognitoTabModel != null) {
+-            incognitoTabModel.getTabCountSupplier().removeObserver(mTabCountObserver);
+             incognitoTabModel.removeIncognitoObserver(mIncognitoTabModelObserver);
+             incognitoTabModel.removeObserver(mTabModelObserver);
+         }
+@@ -268,8 +264,6 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+         mIsNativeInitialized = true;
+         IncognitoTabModel incognitoTabModel = getIncognitoTabModel();
+         assumeNonNull(incognitoTabModel);
+-        incognitoTabModel.getTabCountSupplier().addSyncObserver(mTabCountObserver);
+-        mEmptyIncognitoSupplier.set(incognitoTabModel.getCount() == 0);
+         incognitoTabModel.addIncognitoObserver(mIncognitoTabModelObserver);
+         incognitoTabModel.addObserver(mTabModelObserver);
+         // Keep the Incognito pane button permanently available in HubToolbarView so mode switcher
+@@ -279,12 +273,31 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+     }
+ 
+     @Override
+-    public NonNullObservableSupplier<Boolean> getEmptyIncognitoSupplier() {
+-        return mEmptyIncognitoSupplier;
++    public boolean showEmptyTabSearch() {
++        IncognitoTabModel model = getIncognitoTabModel();
++        if (model != null && model.getCount() != 0) return false;
++        if (isIncognitoReauthPending() || isIncognitoReauthShowing()) return true;
++        if (mEmptyTabSearchDialog != null) return true;
++
++        mEmptyTabSearchDialog =
++                TabSearchOverlayCoordinator.showEmptyIncognitoSearch(getRootView().getContext());
++        mEmptyTabSearchDialog.setOnDismissListener(
++                dialog -> {
++                    if (mEmptyTabSearchDialog == dialog) mEmptyTabSearchDialog = null;
++                });
++        return true;
++    }
++
++    private void dismissEmptyTabSearch() {
++        if (mEmptyTabSearchDialog != null) {
++            mEmptyTabSearchDialog.dismiss();
++            mEmptyTabSearchDialog = null;
++        }
+     }
+ 
+     @Override
+     public void notifyLoadHint(@LoadHint int loadHint) {
++        if (loadHint != LoadHint.HOT) dismissEmptyTabSearch();
+         super.notifyLoadHint(loadHint);
+         updateEmptyStateVisibility();
+     }
+diff --git a/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/TabSearchOverlayCoordinator.java b/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/TabSearchOverlayCoordinator.java
+index 19e4c79..89744f3 100644
+--- a/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/TabSearchOverlayCoordinator.java
++++ b/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/TabSearchOverlayCoordinator.java
+@@ -8,7 +8,9 @@ import static org.chromium.build.NullUtil.assumeNonNull;
+ 
+ import android.annotation.SuppressLint;
+ import android.app.Activity;
++import android.app.Dialog;
+ import android.content.ComponentName;
++import android.content.Context;
+ import android.content.Intent;
+ import android.content.res.Configuration;
+ import android.graphics.Color;
+@@ -26,6 +28,7 @@ import android.view.View;
+ import android.view.ViewConfiguration;
+ import android.view.ViewGroup;
+ import android.view.ViewTreeObserver;
++import android.view.Window;
+ import android.view.WindowManager;
+ import android.widget.ImageView;
+ import android.widget.LinearLayout;
+@@ -622,7 +625,71 @@ public class TabSearchOverlayCoordinator
+                 .setUrlBarHintText(mActivity.getResources().getString(hintTextRes));
+     }
+ 
+-    private void setupEmptyStateView(View emptyStateView) {
++    /** Shows the existing tab-search UI for an empty incognito model without loading a profile. */
++    static Dialog showEmptyIncognitoSearch(Context context) {
++        Dialog dialog = new Dialog(context);
++        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
++        View root =
++                LayoutInflater.from(dialog.getContext())
++                        .inflate(R.layout.tab_search_overlay_layout, null);
++        View panel = root.findViewById(R.id.tab_search_overlay_panel);
++        ViewGroup.LayoutParams layoutParams = panel.getLayoutParams();
++        layoutParams.width = ViewGroup.LayoutParams.MATCH_PARENT;
++        panel.setLayoutParams(layoutParams);
++        panel.setBackgroundColor(context.getColor(R.color.default_bg_color_dark));
++        panel.findViewById(R.id.toolbar)
++                .setBackgroundColor(context.getColor(R.color.default_bg_color_dark));
++
++        View emptyState = panel.findViewById(R.id.empty_state_container);
++        setupEmptyStateView(emptyState);
++        TextView emptyTitle = emptyState.findViewById(R.id.empty_state_text_title);
++        emptyTitle.setTextColor(context.getColor(R.color.default_text_color_light));
++
++        UrlBar query = panel.findViewById(R.id.url_bar);
++        query.setHint(R.string.hub_search_empty_hint_incognito);
++        query.setTextColor(context.getColor(R.color.default_text_color_light));
++        query.setHintTextColor(context.getColor(R.color.default_text_color_light));
++        query.setSaveEnabled(false);
++        query.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
++        query.setOnEditorActionListener((v, actionId, event) -> true);
++        query.addTextChangedListener(
++                new EmptyTextWatcher() {
++                    @Override
++                    public void onTextChanged(CharSequence text, int start, int before, int count) {
++                        emptyState.setVisibility(
++                                text == null || text.length() == 0 ? View.GONE : View.VISIBLE);
++                    }
++                });
++
++        PropertyModel model =
++                new PropertyModel.Builder(TabSearchOverlayProperties.ALL_KEYS)
++                        .with(TabSearchOverlayProperties.IS_INCOGNITO, true)
++                        .build();
++        var holder = new TabSearchOverlayViewBinder.ViewHolder(root, panel, emptyState);
++        TabSearchOverlayViewBinder.bind(model, holder, TabSearchOverlayProperties.IS_INCOGNITO);
++        panel.findViewById(R.id.tab_search_close_button).setOnClickListener(v -> dialog.dismiss());
++        root.setVisibility(View.VISIBLE);
++        dialog.setContentView(root);
++        var window = assumeNonNull(dialog.getWindow());
++        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
++        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
++        window.setSoftInputMode(
++                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
++                        | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
++        query.requestFocus();
++        query.setSelected(true);
++        query.setCursorVisible(true);
++        dialog.show();
++        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
++        root.getViewTreeObserver()
++                .addOnWindowFocusChangeListener(
++                        hasFocus -> {
++                            if (!hasFocus && dialog.isShowing()) dialog.dismiss();
++                        });
++        return dialog;
++    }
++
++    private static void setupEmptyStateView(View emptyStateView) {
+         @DrawableRes int emptyImageResId = R.drawable.tab_search_empty_state;
+         ImageView icon = emptyStateView.findViewById(R.id.empty_state_icon);
+         icon.setImageResource(emptyImageResId);
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/searchwidget/SearchActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/searchwidget/SearchActivity.java
+index b78080d..91e740f 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/searchwidget/SearchActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/searchwidget/SearchActivity.java
+@@ -453,6 +453,17 @@ public class SearchActivity extends AsyncInitializationActivity
+                 new ActivityProfileProvider(getLifecycleDispatcher());
+         profileProvider.runSyncOrOnAvailable(
+                 (provider) -> {
++                    if (isIncognito
++                            && SearchActivityUtils.getIntentOrigin(getIntent()) == IntentOrigin.HUB) {
++                        // The last incognito tab may close while the search activity is starting.
++                        Profile existingProfile = provider.getOffTheRecordProfile();
++                        if (existingProfile == null || existingProfile.shutdownStarted()) {
++                            finish();
++                            return;
++                        }
++                        mProfileSupplier.set(existingProfile);
++                        return;
++                    }
+                     mProfileSupplier.set(ProfileProvider.getOrCreateProfile(provider, isIncognito));
+                 });
+         return profileProvider;
+diff --git a/chrome/browser/hub/android/java/src/org/chromium/chrome/browser/hub/Pane.java b/chrome/browser/hub/android/java/src/org/chromium/chrome/browser/hub/Pane.java
+index 9def1d4..bb29b3f 100644
+--- a/chrome/browser/hub/android/java/src/org/chromium/chrome/browser/hub/Pane.java
++++ b/chrome/browser/hub/android/java/src/org/chromium/chrome/browser/hub/Pane.java
+@@ -117,9 +117,9 @@ public interface Pane extends BackPressHandler {
+     /** Returns whether the hub search box should be visible. */
+     NonNullObservableSupplier<Boolean> getHubSearchBoxVisibilitySupplier();
+ 
+-    /** Returns the state that hides Hub search while the Incognito pane is empty, if supported. */
+-    default @Nullable NonNullObservableSupplier<Boolean> getEmptyIncognitoSupplier() {
+-        return null;
++    /** Handles a search click without a profile when this pane has no searchable tabs. */
++    default boolean showEmptyTabSearch() {
++        return false;
+     }
+ 
+     /** Returns whether the search box animation is manual. */
+diff --git a/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarMediator.java b/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarMediator.java
+index b603568..7d0829a 100644
+--- a/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarMediator.java
++++ b/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarMediator.java
+@@ -15,11 +15,11 @@ import static org.chromium.chrome.browser.hub.HubToolbarProperties.MENU_BUTTON_V
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.PANE_BUTTON_LOOKUP_CALLBACK;
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.PANE_SWITCHER_BUTTON_DATA;
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.PANE_SWITCHER_INDEX;
+-import static org.chromium.chrome.browser.hub.HubToolbarProperties.SEARCH_BOX_SUPPRESSED;
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.SEARCH_BOX_VISIBILITY_FRACTION;
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.SEARCH_BOX_VISIBLE;
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.SEARCH_LISTENER;
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.SEARCH_LOUPE_VISIBLE;
++import static org.chromium.chrome.browser.hub.HubToolbarProperties.STATIC_SEARCH_BOX;
+ import static org.chromium.chrome.browser.url_constants.UrlConstantResolver.getOriginalNtpUrl;
+ 
+ import android.content.ComponentCallbacks;
+@@ -100,11 +100,10 @@ public class HubToolbarMediator {
+                     // Only show the search box visuals in the tab switcher, incognito and
+                     // potentially tab groups panes.
+                     @PaneId int focusedPaneId = pane.getPaneId();
+-                    var emptyIncognito = pane.getEmptyIncognitoSupplier();
+-                    boolean suppressSearch = emptyIncognito != null && emptyIncognito.get();
+-                    mPropertyModel.set(SEARCH_BOX_SUPPRESSED, suppressSearch);
+-                    if (suppressSearch || shouldOmitFocusedPaneForHubSearch(focusedPaneId)) {
+-                        mPropertyModel.set(APPLY_DELAY_FOR_SEARCH_BOX_ANIMATION, !suppressSearch);
++                    mPropertyModel.set(
++                            STATIC_SEARCH_BOX, focusedPaneId == PaneId.INCOGNITO_TAB_SWITCHER);
++                    if (shouldOmitFocusedPaneForHubSearch(focusedPaneId)) {
++                        mPropertyModel.set(APPLY_DELAY_FOR_SEARCH_BOX_ANIMATION, true);
+                         mPropertyModel.set(SEARCH_BOX_VISIBLE, false);
+                         mPropertyModel.set(SEARCH_LOUPE_VISIBLE, false);
+                     } else {
+@@ -138,9 +137,6 @@ public class HubToolbarMediator {
+     private final Callback<Boolean> mOnSearchBoxVisibilityChange =
+             this::onSearchBoxVisibilityChange;
+     private final NonNullObservableSupplier<Boolean> mHairlineVisibilitySupplier;
+-    private final NullableObservableSupplier<Boolean> mEmptyIncognitoSupplier;
+-    private final Callback<@Nullable Boolean> mOnEmptyIncognitoChange =
+-            this::onEmptyIncognitoChange;
+     private final NonNullObservableSupplier<Boolean> mManualSearchBoxAnimationSupplier;
+     private final NonNullObservableSupplier<Float> mSearchBoxVisibilityFractionSupplier;
+ 
+@@ -196,10 +192,7 @@ public class HubToolbarMediator {
+         mHairlineVisibilitySupplier.addSyncObserverAndPostIfNonNull(mOnHairlineVisibilityChange);
+         MonotonicObservableSupplier<Pane> focusedPaneSupplier =
+                 paneManager.getFocusedPaneSupplier();
+-        mEmptyIncognitoSupplier =
+-                focusedPaneSupplier.createTransitiveNullable(Pane::getEmptyIncognitoSupplier);
+         focusedPaneSupplier.addSyncObserverAndPostIfNonNull(mOnFocusedPaneChange);
+-        mEmptyIncognitoSupplier.addSyncObserver(mOnEmptyIncognitoChange);
+ 
+         mManualSearchBoxAnimationSupplier =
+                 paneManager
+@@ -241,7 +234,6 @@ public class HubToolbarMediator {
+             pane.getHubSearchBoxVisibilitySupplier().removeObserver(mOnSearchBoxVisibilityChange);
+         }
+         mHairlineVisibilitySupplier.removeObserver(mOnHairlineVisibilityChange);
+-        mEmptyIncognitoSupplier.removeObserver(mOnEmptyIncognitoChange);
+         mManualSearchBoxAnimationSupplier.removeObserver(mOnManualSearchBoxAnimationChange);
+         mSearchBoxVisibilityFractionSupplier.removeObserver(mOnSearchBoxVisibilityFractionChange);
+     }
+@@ -275,16 +267,17 @@ public class HubToolbarMediator {
+         return INVALID_PANE_SWITCHER_INDEX;
+     }
+ 
+-    private void onEmptyIncognitoChange(@Nullable Boolean unused) {
+-        mComponentCallbacks.onConfigurationChanged(mContext.getResources().getConfiguration());
+-    }
+-
+-    private void onSearchBoxVisibilityChange(Boolean shouldShow) {
++    private void onSearchBoxVisibilityChange(Boolean unused) {
+         int screenWidthDp = mContext.getResources().getConfiguration().screenWidthDp;
+         boolean isTablet = HubUtils.isScreenWidthTablet(screenWidthDp);
+-        shouldShow = !isTablet && shouldShow && !mPropertyModel.get(SEARCH_BOX_SUPPRESSED);
+-
+-        mPropertyModel.set(SEARCH_BOX_VISIBLE, shouldShow);
++        Pane pane = mPaneManager.getFocusedPaneSupplier().get();
++        if (pane == null || shouldOmitFocusedPaneForHubSearch(pane.getPaneId())) return;
++
++        mPropertyModel.set(
++                SEARCH_BOX_VISIBLE,
++                !isTablet
++                        && (pane.getPaneId() == PaneId.INCOGNITO_TAB_SWITCHER
++                                || pane.getHubSearchBoxVisibilitySupplier().get()));
+     }
+ 
+     private void onReferenceButtonChange(@PaneId int paneId, @Nullable DisplayButtonData current) {
+@@ -396,13 +389,16 @@ public class HubToolbarMediator {
+     }
+ 
+     private void onSearchClicked() {
+-        @PaneId
+-        int focusedPaneId = assumeNonNull(mPaneManager.getFocusedPaneSupplier().get()).getPaneId();
++        Pane focusedPane = mPaneManager.getFocusedPaneSupplier().get();
++        if (focusedPane == null || !focusedPane.getHubSearchEnabledStateSupplier().get()) return;
++        @PaneId int focusedPaneId = focusedPane.getPaneId();
+         // Due to animations when switching between focused panes, there is exists a possibility for
+         // race conditions which can cause clicks to register or allows them to be registered when
+         // toggling panes. This logic filters out clicks unless the pane is hub search eligible.
+-        if (mPropertyModel.get(SEARCH_BOX_SUPPRESSED)
+-                || shouldOmitFocusedPaneForHubSearch(focusedPaneId)) {
++        if (shouldOmitFocusedPaneForHubSearch(focusedPaneId)) return;
++
++        if (focusedPane.showEmptyTabSearch()) {
++            recordHubSearchEntrypointHistogram(mPropertyModel.get(SEARCH_BOX_VISIBLE));
+             return;
+         }
+ 
+@@ -410,7 +406,7 @@ public class HubToolbarMediator {
+                 mSearchActivityClient
+                         .newIntentBuilder()
+                         .setPageUrl(new GURL(getOriginalNtpUrl()))
+-                        .setIncognito(mPropertyModel.get(IS_INCOGNITO))
++                        .setIncognito(focusedPaneId == PaneId.INCOGNITO_TAB_SWITCHER)
+                         .setResolutionType(ResolutionType.OPEN_IN_CHROME)
+                         .build());
+         recordHubSearchEntrypointHistogram(mPropertyModel.get(SEARCH_BOX_VISIBLE));
+diff --git a/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarProperties.java b/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarProperties.java
+index f315e92..e5b1af6 100644
+--- a/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarProperties.java
++++ b/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarProperties.java
+@@ -30,7 +30,7 @@ class HubToolbarProperties {
+     public static final WritableBooleanPropertyKey MENU_BUTTON_VISIBLE =
+             new WritableBooleanPropertyKey();
+ 
+-    public static final WritableBooleanPropertyKey SEARCH_BOX_SUPPRESSED =
++    public static final WritableBooleanPropertyKey STATIC_SEARCH_BOX =
+             new WritableBooleanPropertyKey();
+ 
+     public static final WritableBooleanPropertyKey SEARCH_BOX_VISIBLE =
+@@ -86,7 +86,7 @@ class HubToolbarProperties {
+         COLOR_MIXER,
+         MENU_BUTTON_VISIBLE,
+         PANE_BUTTON_LOOKUP_CALLBACK,
+-        SEARCH_BOX_SUPPRESSED,
++        STATIC_SEARCH_BOX,
+         SEARCH_BOX_VISIBLE,
+         SEARCH_LOUPE_VISIBLE,
+         CLOSE_BUTTON_VISIBLE,
+diff --git a/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarView.java b/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarView.java
+index 5cb996e..5a74c00 100644
+--- a/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarView.java
++++ b/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarView.java
+@@ -83,7 +83,7 @@ public class HubToolbarView extends LinearLayout {
+     private boolean mBlockTabSelectionCallback;
+     private boolean mApplyDelayForSearchBoxAnimation;
+     private boolean mManualSearchBoxAnimation;
+-    private boolean mSearchBoxSuppressed;
++    private boolean mStaticSearchBox;
+     private @Nullable NonNullObservableSupplier<Boolean> mXrSpaceModeObservableSupplier;
+     private @Nullable List<FullButtonData> mCachedButtonDataList;
+     private @Nullable Drawable mTabIndicatorDrawable;
+@@ -535,13 +535,15 @@ public class HubToolbarView extends LinearLayout {
+         lookupConsumer.onResult(this::getButtonView);
+     }
+ 
+-    void setSearchBoxSuppressed(boolean suppressed) {
+-        mSearchBoxSuppressed = suppressed;
+-        if (!suppressed) return;
++    void setStaticSearchBox(boolean enabled, boolean visible) {
++        mStaticSearchBox = enabled;
++        if (enabled) showSearchBoxWithoutAnimation(visible);
++    }
+ 
++    private void showSearchBoxWithoutAnimation(boolean visible) {
+         mHubSearchAnimatorHandler.forceFinishAnimation();
+         mHandler.removeCallbacksAndMessages(null);
+-        mSearchBoxLayout.setVisibility(View.GONE);
++        mSearchBoxLayout.setVisibility(visible ? View.VISIBLE : View.GONE);
+         setHubSearchEnabledState(mSearchBoxLayout.isEnabled());
+         mSearchBoxLayout.setScaleY(1f);
+         mSearchBoxLayout.setTranslationY(0f);
+@@ -553,7 +555,10 @@ public class HubToolbarView extends LinearLayout {
+     }
+ 
+     void setSearchBoxVisible(boolean visible) {
+-        if (mSearchBoxSuppressed) return;
++        if (mStaticSearchBox) {
++            showSearchBoxWithoutAnimation(visible);
++            return;
++        }
+ 
+         // When manual search box animation is enabled, the visibility is controlled directly
+         // by the HubToolbarMediator and HubToolbarViewBinder via the
+@@ -616,7 +621,7 @@ public class HubToolbarView extends LinearLayout {
+     }
+ 
+     void setSearchBoxVisibilityFraction(float fraction) {
+-        if (mSearchBoxSuppressed || !mManualSearchBoxAnimation) return;
++        if (mStaticSearchBox || !mManualSearchBoxAnimation) return;
+ 
+         mSearchBoxLayout.setAlpha(fraction);
+         mSearchBoxLayout.setPivotY(0);
+diff --git a/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarViewBinder.java b/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarViewBinder.java
+index fd4961c..dddc47e 100644
+--- a/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarViewBinder.java
++++ b/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/HubToolbarViewBinder.java
+@@ -15,11 +15,11 @@ import static org.chromium.chrome.browser.hub.HubToolbarProperties.MENU_BUTTON_V
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.PANE_BUTTON_LOOKUP_CALLBACK;
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.PANE_SWITCHER_BUTTON_DATA;
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.PANE_SWITCHER_INDEX;
+-import static org.chromium.chrome.browser.hub.HubToolbarProperties.SEARCH_BOX_SUPPRESSED;
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.SEARCH_BOX_VISIBILITY_FRACTION;
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.SEARCH_BOX_VISIBLE;
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.SEARCH_LISTENER;
+ import static org.chromium.chrome.browser.hub.HubToolbarProperties.SEARCH_LOUPE_VISIBLE;
++import static org.chromium.chrome.browser.hub.HubToolbarProperties.STATIC_SEARCH_BOX;
+ 
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.ui.modelutil.PropertyKey;
+@@ -41,8 +41,8 @@ public class HubToolbarViewBinder {
+             view.setMenuButtonVisible(model.get(MENU_BUTTON_VISIBLE));
+         } else if (key == PANE_BUTTON_LOOKUP_CALLBACK) {
+             view.setButtonLookupConsumer(model.get(PANE_BUTTON_LOOKUP_CALLBACK));
+-        } else if (key == SEARCH_BOX_SUPPRESSED) {
+-            view.setSearchBoxSuppressed(model.get(SEARCH_BOX_SUPPRESSED));
++        } else if (key == STATIC_SEARCH_BOX) {
++            view.setStaticSearchBox(model.get(STATIC_SEARCH_BOX), model.get(SEARCH_BOX_VISIBLE));
+         } else if (key == SEARCH_BOX_VISIBLE) {
+             view.setSearchBoxVisible(model.get(SEARCH_BOX_VISIBLE));
+         } else if (key == SEARCH_LOUPE_VISIBLE) {
+-- 
+2.56.1
+

@@ -1,0 +1,277 @@
+From 55820159143d23b33c6c614c9bcd26ab4f9873c8 Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Thu, 3 Dec 2026 21:54:49 +0900
+Subject: [PATCH] Optimize bottom bar height (48dp/56dp), vertical padding,
+ touch targets, and live resize
+
+---
+ .../bottombar/java/res/values/dimens.xml      |  2 +-
+ .../bottombar/BottomBarButtonContainer.java   | 19 ++++++++++++
+ .../ui/bottombar/BottomBarMediator.java       | 26 +++++++----------
+ .../ui/bottombar/BottomBarProperties.java     |  2 ++
+ .../browser/ui/bottombar/BottomBarUtils.java  | 25 +++++-----------
+ .../browser/ui/bottombar/BottomBarView.java   | 29 ++++++-------------
+ .../ui/bottombar/BottomBarViewBinder.java     |  2 ++
+ 7 files changed, 50 insertions(+), 55 deletions(-)
+
+diff --git a/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml b/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml
+index f306573ac5..7e03946921 100644
+--- a/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml
++++ b/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml
+@@ -9,7 +9,7 @@ found in the LICENSE file.
+     <dimen name="bottom_bar_new_tab_background_size">40dp</dimen>
+     <dimen name="bottom_bar_button_highlight_radius">20dp</dimen>
+     <dimen name="bottom_bar_button_padding_horizontal">4dp</dimen>
+-    <dimen name="bottom_bar_button_padding_vertical">10dp</dimen>
++    <dimen name="bottom_bar_button_padding_vertical">0dp</dimen>
+     <!-- Horizontal margin between the education bubble popup and the screen edges.
+          Used programmatically via AnchoredPopupWindow#setMargin in
+          BottomBarEducationCoordinator (follow-up CL). -->
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonContainer.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonContainer.java
+index 9c26371eb3..778c5b91c8 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonContainer.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonContainer.java
+@@ -6,8 +6,10 @@ package org.chromium.chrome.browser.ui.bottombar;
+ 
+ import android.content.Context;
+ import android.content.res.ColorStateList;
++import android.graphics.Rect;
+ import android.graphics.drawable.Drawable;
+ import android.util.AttributeSet;
++import android.view.TouchDelegate;
+ import android.view.View;
+ import android.view.ViewStub;
+ import android.widget.FrameLayout;
+@@ -51,6 +53,22 @@ public class BottomBarButtonContainer extends FrameLayout
+         View child = getChildAt(0);
+         if (!(child instanceof ViewStub)) {
+             mTargetView = child;
++            updateTouchDelegate();
++        }
++    }
++
++    @Override
++    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
++        super.onLayout(changed, left, top, right, bottom);
++        updateTouchDelegate();
++    }
++
++    private void updateTouchDelegate() {
++        if (mTargetView == null) return;
++        int width = getWidth();
++        int height = getHeight();
++        if (width > 0 && height > 0) {
++            setTouchDelegate(new TouchDelegate(new Rect(0, 0, width, height), mTargetView));
+         }
+     }
+ 
+@@ -88,6 +106,7 @@ public class BottomBarButtonContainer extends FrameLayout
+             applyColorScheme(mIconTint, oldTint);
+             applyTargetBackground();
+             applyTargetPaddings();
++            updateTouchDelegate();
+         }
+         assert mTargetView != null : "Stub inflation failed.";
+     }
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
+index 06703b8684..4afd465f2c 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
+@@ -178,6 +178,9 @@ public class BottomBarMediator
+         }
+ 
+         mThemeColorProvider.addTintObserver(this);
++        ContextUtils.getAppSharedPreferences().registerOnSharedPreferenceChangeListener(this);
++        mObservingSharedPrefs = true;
++        mModel.set(BottomBarProperties.HEIGHT_DP, BottomBarConfigUtils.getBottomBarHeightDp());
+         mModel.set(BottomBarProperties.COLOR_SCHEME, mThemeColorProvider.getBrandedColorScheme());
+         mProfileSupplier.addSyncObserver(mProfileObserver);
+         updateExtraActionVisibility();
+@@ -408,11 +411,6 @@ public class BottomBarMediator
+                 mGlicKeyedService.removeAllowedChangedObserver(mAllowedChangedObserver);
+                 mGlicKeyedService = null;
+             }
+-            if (mObservingSharedPrefs) {
+-                ContextUtils.getAppSharedPreferences()
+-                        .unregisterOnSharedPreferenceChangeListener(this);
+-                mObservingSharedPrefs = false;
+-            }
+             mOriginalProfile = originalProfile;
+         }
+ 
+@@ -439,16 +437,8 @@ public class BottomBarMediator
+             mGlicKeyedService = null;
+         }
+ 
+-        if (isGlicCandidate) {
+-            if (!mObservingSharedPrefs) {
+-                ContextUtils.getAppSharedPreferences()
+-                        .registerOnSharedPreferenceChangeListener(this);
+-                mObservingSharedPrefs = true;
+-            }
+-        } else if (mObservingSharedPrefs) {
+-            ContextUtils.getAppSharedPreferences().unregisterOnSharedPreferenceChangeListener(this);
+-            mObservingSharedPrefs = false;
+-        }
++        // SharedPreferences listener stays registered for the lifetime of the mediator so
++        // bottom bar height and button layout changes apply immediately without restart.
+     }
+ 
+     private void onGlicAllowedChanged() {
+@@ -471,7 +461,11 @@ public class BottomBarMediator
+     @Override
+     public void onSharedPreferenceChanged(
+             SharedPreferences sharedPreferences, @Nullable String key) {
+-        if (ChromePreferenceKeys.BOTTOM_BAR_GLIC_BUTTON_ENABLED.equals(key)
++        if (ChromePreferenceKeys.BOTTOM_BAR_HEIGHT_DP.equals(key)) {
++            mModel.set(BottomBarProperties.HEIGHT_DP, BottomBarConfigUtils.getBottomBarHeightDp());
++            updateTopPadding();
++            mVisibilityDelegate.onModelTokenChange();
++        } else if (ChromePreferenceKeys.BOTTOM_BAR_GLIC_BUTTON_ENABLED.equals(key)
+                 && mOriginalProfile != null) {
+             updateGlicVisibility(mOriginalProfile);
+         }
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProperties.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProperties.java
+index 26756ec007..f927a5e875 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProperties.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProperties.java
+@@ -33,6 +33,7 @@ public class BottomBarProperties {
+             new WritableBooleanPropertyKey();
+     public static final WritableBooleanPropertyKey IS_TOP_PADDING_REMOVED =
+             new WritableBooleanPropertyKey();
++    public static final WritableIntPropertyKey HEIGHT_DP = new WritableIntPropertyKey();
+ 
+     public static final PropertyKey[] ALL_KEYS =
+             new PropertyKey[] {
+@@ -46,5 +47,6 @@ public class BottomBarProperties {
+                 IS_TAB_SWITCHER_BUTTON_VISIBLE,
+                 IS_APP_MENU_BUTTON_VISIBLE,
+                 IS_TOP_PADDING_REMOVED,
++                HEIGHT_DP,
+             };
+ }
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarUtils.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarUtils.java
+index a2d4b734ee..8f4eebd229 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarUtils.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarUtils.java
+@@ -64,29 +64,18 @@ public class BottomBarUtils {
+      * @return The height of the bottom bar in pixels.
+      */
+     public static @Px int getBottomBarHeight(Context context, boolean isBottomOmniboxPresent) {
+-        int heightDp = BottomBarConfigUtils.getBottomBarHeightDp();
+-        int heightPx = ViewUtils.dpToPx(context, heightDp);
+-        if (isBottomOmniboxPresent
+-                && BottomBarConfigUtils.shouldRemoveTopPaddingForBottomOmnibox()) {
+-            heightPx -= getButtonPaddingVertical(context);
+-        }
+-        return heightPx;
++        // Keep a single consistent height (48dp or 56dp) for Android View, compositor,
++        // and BrowserControlsSizer regardless of omnibox position. System navigation
++        // bar WindowInsets are applied exclusively by the outer bottom controls container.
++        return ViewUtils.dpToPx(context, BottomBarConfigUtils.getBottomBarHeightDp());
+     }
+ 
+     /**
+-     * Returns the vertical padding in pixels for bottom bar buttons.
+-     *
+-     * <p>The buttons have a fixed size at every supported bar height, so the only quantity that
+-     * varies with the bar height is this padding. It centers the fixed-size background within the
+-     * bar and, because the bottom bar layouts highlight with {@code boundsRespectPadding}, it is
+-     * also what keeps the IPH highlight rectangle wrapped tightly around that background.
++     * Returns zero vertical button padding so icons remain centered at both 48dp and 56dp
++     * without clipping or redundant vertical margins.
+      */
+     public static @Px int getButtonPaddingVertical(Context context) {
+-        int barHeightPx = getBottomBarHeight(context, /* isBottomOmniboxPresent= */ false);
+-        int backgroundSizePx =
+-                context.getResources()
+-                        .getDimensionPixelSize(R.dimen.bottom_bar_new_tab_background_size);
+-        return Math.max(0, (barHeightPx - backgroundSizePx) / 2);
++        return 0;
+     }
+ 
+     /**
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
+index b60ca7310a..84a3df0892 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
+@@ -132,33 +132,27 @@ public class BottomBarView extends LinearLayout {
+      * vertical layer insets keep the fixed-size background and ripples aligned with the padded
+      * content box and the {@code boundsRespectPadding} IPH highlight.
+      */
+-    private void applyDynamicDimensions(Context context) {
+-        @Px int vPad = BottomBarUtils.getButtonPaddingVertical(context);
+-        @Px int topPad = mRemoveTopPadding ? 0 : vPad;
+-        @Px int bottomPad = vPad;
++    /*package*/ void applyDynamicDimensions(Context context) {
+         @Px
+         int hPad =
+                 context.getResources()
+                         .getDimensionPixelSize(R.dimen.bottom_bar_button_padding_horizontal);
+ 
+-        @Px
+-        int height =
+-                BottomBarUtils.getBottomBarHeight(context, /* isBottomOmniboxPresent= */ false)
+-                        - (vPad - topPad);
++        @Px int height = BottomBarUtils.getBottomBarHeight(context, /* isBottomOmniboxPresent= */ false);
+         ViewGroup.LayoutParams params = getLayoutParams();
+         if (params != null && params.height != height) {
+             params.height = height;
+             setLayoutParams(params);
+         }
+ 
+-        mNewTabPaddingTop = topPad;
+-        mNewTabPaddingBottom = bottomPad;
++        mNewTabPaddingTop = 0;
++        mNewTabPaddingBottom = 0;
+         updateDrawableLayerInsets();
+ 
+-        mNewTabButton.setPaddingRelative(mNewTabPaddingStart, topPad, mNewTabPaddingEnd, bottomPad);
++        mNewTabButton.setPaddingRelative(mNewTabPaddingStart, 0, mNewTabPaddingEnd, 0);
+ 
+         for (BottomBarButtonContainer container : mOtherContainers) {
+-            container.setTargetPaddings(hPad, topPad, bottomPad);
++            container.setTargetPaddings(hPad, 0, 0);
+         }
+     }
+ 
+@@ -307,9 +301,7 @@ public class BottomBarView extends LinearLayout {
+             for (int i = 0; i < mOtherContainers.length; i++) {
+                 mOtherContainers[i].setTargetBackground(mOtherRipples[i]);
+             }
+-            if (mNewTabBackgroundVisible == null || !mNewTabBackgroundVisible) {
+-                setNewTabButtonBackground(mNewTabRippleNoBackground);
+-            }
++            setNewTabButtonBackground(mNewTabRippleNoBackground);
+         }
+ 
+         ColorStateList tint = BottomBarUtils.getIconColorStateList(context, colorScheme);
+@@ -326,11 +318,8 @@ public class BottomBarView extends LinearLayout {
+             return;
+         }
+         mNewTabBackgroundVisible = visible;
+-        if (visible) {
+-            setNewTabButtonBackground(mNewTabRippleBackground);
+-        } else {
+-            setNewTabButtonBackground(mNewTabRippleNoBackground);
+-        }
++        // Always use the uniform circular ripple so 48dp/56dp buttons remain visually consistent.
++        setNewTabButtonBackground(mNewTabRippleNoBackground);
+     }
+ 
+     public boolean isNewTabBackgroundVisible() {
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarViewBinder.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarViewBinder.java
+index c8b39e9cc5..5fc7845709 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarViewBinder.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarViewBinder.java
+@@ -47,6 +47,8 @@ public class BottomBarViewBinder {
+                     ActionId.APP_MENU, model.get(BottomBarProperties.IS_APP_MENU_BUTTON_VISIBLE));
+         } else if (BottomBarProperties.IS_TOP_PADDING_REMOVED == propertyKey) {
+             view.setTopPaddingRemoved(model.get(BottomBarProperties.IS_TOP_PADDING_REMOVED));
++        } else if (BottomBarProperties.HEIGHT_DP == propertyKey) {
++            view.applyDynamicDimensions(view.getContext());
+         }
+     }
+ }
+-- 
+2.56.1

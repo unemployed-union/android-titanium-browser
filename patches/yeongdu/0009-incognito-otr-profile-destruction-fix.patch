@@ -1,0 +1,195 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Thu, 3 Dec 2026 22:28:00 +0900
+Subject: [PATCH 09] Fix OTR Profile and StoragePartition destruction after last Incognito tab closes
+
+Closes OTR extension background hosts before checking live WebContents, retries
+destruction with bounded delay while transient WebContents finish tearing down
+(preventing both UAF and permanent OTR storage leaks), and handles deferred
+IncognitoProfileDestroyer cleanup if the incognito model was still active when
+emptied.
+---
+
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/incognito/IncognitoProfileDestroyer.java b/chrome/android/java/src/org/chromium/chrome/browser/incognito/IncognitoProfileDestroyer.java
+index b7f91b291b..3f2184690d 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/incognito/IncognitoProfileDestroyer.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/incognito/IncognitoProfileDestroyer.java
+@@ -5,10 +5,12 @@
+ package org.chromium.chrome.browser.incognito;
+ 
+ import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.browser.profiles.Profile;
+ import org.chromium.chrome.browser.profiles.ProfileManager;
+ import org.chromium.chrome.browser.tabmodel.IncognitoTabHostUtils;
+ import org.chromium.chrome.browser.tabmodel.IncognitoTabModelObserver;
++import org.chromium.chrome.browser.tabmodel.TabModel;
+ import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+ 
+ /**
+@@ -19,6 +21,7 @@ import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+ @NullMarked
+ public class IncognitoProfileDestroyer implements IncognitoTabModelObserver {
+     private final TabModelSelector mTabModelSelector;
++    private @Nullable Profile mPendingDestroyProfile;
+ 
+     /**
+      * Creates an {@link IncognitoProfileDestroyer} that reacts to incognito tabs in a
+@@ -32,18 +35,50 @@ public class IncognitoProfileDestroyer implements IncognitoTabModelObserver {
+ 
+     IncognitoProfileDestroyer(TabModelSelector tabModelSelector) {
+         mTabModelSelector = tabModelSelector;
++        var currentTabModelSupplier = mTabModelSelector.getCurrentTabModelSupplier();
++        if (currentTabModelSupplier != null) {
++            currentTabModelSupplier.addSyncObserver(this::onCurrentTabModelChanged);
++        }
++    }
++
++    @Override
++    public void wasFirstTabCreated() {
++        mPendingDestroyProfile = null;
+     }
+ 
+     @Override
+     public void didBecomeEmpty() {
++        Profile profile = mTabModelSelector.getModel(true).getProfile();
+         if (!IncognitoTabHostUtils.doIncognitoTabsExist()
+                 && !IncognitoTabHostUtils.isIncognitoTabModelActive()) {
++            mPendingDestroyProfile = null;
+             // Only delete the incognito profile if there are no incognito tabs open in any tab
+             // model selector as the profile is shared between them.
+-            Profile profile = mTabModelSelector.getModel(true).getProfile();
+             if (profile != null && !profile.shutdownStarted()) {
+                 ProfileManager.destroyWhenAppropriate(profile);
+             }
++        } else if (!IncognitoTabHostUtils.doIncognitoTabsExist()
++                && profile != null
++                && !profile.shutdownStarted()) {
++            // Defer destruction until the selector switches away from the emptied incognito model.
++            mPendingDestroyProfile = profile;
++        }
++    }
++
++    private void onCurrentTabModelChanged(TabModel tabModel) {
++        if (mPendingDestroyProfile == null) {
++            return;
++        }
++        if (IncognitoTabHostUtils.doIncognitoTabsExist()) {
++            mPendingDestroyProfile = null;
++            return;
++        }
++        if (!IncognitoTabHostUtils.isIncognitoTabModelActive()) {
++            Profile profileToDestroy = mPendingDestroyProfile;
++            mPendingDestroyProfile = null;
++            if (!profileToDestroy.shutdownStarted()) {
++                ProfileManager.destroyWhenAppropriate(profileToDestroy);
++            }
+         }
+     }
+ }
+diff --git a/chrome/browser/profiles/BUILD.gn b/chrome/browser/profiles/BUILD.gn
+index a85eb865e5..cf8af37841 100644
+--- a/chrome/browser/profiles/BUILD.gn
++++ b/chrome/browser/profiles/BUILD.gn
+@@ -555,6 +555,10 @@ source_set("profile_manager_impl") {
+     deps += [ "//chrome/browser/extensions" ]
+   }
+ 
++  if (enable_extensions_core) {
++    deps += [ "//extensions/browser" ]
++  }
++
+   if (!is_android) {
+     sources += [
+       "delete_profile_helper.cc",
+diff --git a/chrome/browser/profiles/profile_destroyer.cc b/chrome/browser/profiles/profile_destroyer.cc
+index 605164740c..6ef6673228 100644
+--- a/chrome/browser/profiles/profile_destroyer.cc
++++ b/chrome/browser/profiles/profile_destroyer.cc
+@@ -24,6 +24,12 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "content/public/browser/render_process_host.h"
+ #include "content/public/browser/web_contents.h"
++#include "extensions/buildflags/buildflags.h"
++
++#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
++#include "extensions/browser/process_manager.h"
++#include "extensions/browser/process_manager_factory.h"
++#endif
+ 
+ namespace {
+ 
+@@ -61,6 +67,44 @@ std::vector<Profile*> GetDependentProfiles(Profile* profile) {
+   return profile->GetAllOffTheRecordProfiles();
+ }
+ 
++constexpr base::TimeDelta kWebContentsTeardownRetryDelay =
++    base::Milliseconds(100);
++constexpr int kMaxWebContentsTeardownRetries = 20;
++
++std::set<const Profile*>& ProfilesAwaitingWebContentsTeardown() {
++  static base::NoDestructor<std::set<const Profile*>> instance;
++  return *instance;
++}
++
++void RetryDestroyOTRProfileAfterWebContentsTeardown(
++    base::WeakPtr<Profile> profile_weak,
++    const Profile* raw_profile_key,
++    base::TimeDelta timeout,
++    int remaining_retries) {
++  Profile* profile = profile_weak.get();
++  if (!profile ||
++      !ProfilesAwaitingWebContentsTeardown().contains(raw_profile_key)) {
++    ProfilesAwaitingWebContentsTeardown().erase(raw_profile_key);
++    return;
++  }
++  if (content::WebContents::HasLiveWebContentsForBrowserContext(profile)) {
++    if (remaining_retries <= 0) {
++      ProfilesAwaitingWebContentsTeardown().erase(raw_profile_key);
++      return;
++    }
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++        FROM_HERE,
++        base::BindOnce(&RetryDestroyOTRProfileAfterWebContentsTeardown,
++                       profile_weak, raw_profile_key, timeout,
++                       remaining_retries - 1),
++        kWebContentsTeardownRetryDelay);
++    return;
++  }
++  ProfilesAwaitingWebContentsTeardown().erase(raw_profile_key);
++  ProfileDestroyer::DestroyOTRProfileWhenAppropriateWithTimeout(profile,
++                                                                timeout);
++}
++
+ }  // namespace
+ 
+ class OTRProfileDestroyer : public ProfileDestroyer {
+@@ -215,7 +259,27 @@ void ProfileDestroyer::DestroyOTRProfileWhenAppropriateWithTimeout(
+                 proto->set_is_off_the_record(profile->IsOffTheRecord());
+               });
+ 
+-if (content::WebContents::HasLiveWebContentsForBrowserContext(profile)) { return; }
++#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
++  if (auto* process_manager =
++          extensions::ProcessManagerFactory::GetForBrowserContextIfExists(
++              profile)) {
++    process_manager->CloseBackgroundHosts();
++  }
++#endif
++  if (content::WebContents::HasLiveWebContentsForBrowserContext(profile)) {
++    if (!timeout.is_zero() &&
++        base::SingleThreadTaskRunner::HasCurrentDefault() &&
++        ProfilesAwaitingWebContentsTeardown().insert(profile).second) {
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE,
++          base::BindOnce(&RetryDestroyOTRProfileAfterWebContentsTeardown,
++                         profile->GetWeakPtr(), profile, timeout,
++                         kMaxWebContentsTeardownRetries),
++          kWebContentsTeardownRetryDelay);
++    }
++    return;
++  }
++  ProfilesAwaitingWebContentsTeardown().erase(profile);
+   profile->MaybeSendDestroyedNotification();
+ 
+   HostSet profile_hosts;

@@ -1,0 +1,336 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Thu, 3 Dec 2026 22:40:00 +0900
+Subject: [PATCH 11] Keep Hub Incognito switcher fixed and add centered empty Incognito state
+
+Keeps IncognitoTabSwitcherPane's reference button permanently published in
+HubToolbarView so mode switcher button coordinates never shift when 0 Incognito
+tabs exist, without eagerly creating a coordinator or OTR tabs. Adds a centered
+Chromium-styled empty Incognito state with privacy notice and debounced
+ButtonCompat for creating a new Incognito tab while respecting system bar and
+display cutout insets.
+---
+
+diff --git a/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/IncognitoTabSwitcherPane.java b/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/IncognitoTabSwitcherPane.java
+index 525e28d373..db01281608 100644
+--- a/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/IncognitoTabSwitcherPane.java
++++ b/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/IncognitoTabSwitcherPane.java
+@@ -7,10 +7,27 @@ package org.chromium.chrome.browser.tasks.tab_management;
+ import static org.chromium.build.NullUtil.assumeNonNull;
+ 
+ import android.content.Context;
++import android.content.res.ColorStateList;
++import android.graphics.drawable.Drawable;
+ import android.os.Build;
++import android.os.SystemClock;
++import android.util.TypedValue;
++import android.view.Gravity;
++import android.view.View;
+ import android.view.View.OnClickListener;
++import android.view.ViewGroup;
++import android.widget.FrameLayout;
++import android.widget.ImageView;
++import android.widget.LinearLayout;
++import android.widget.TextView;
+ 
+ import androidx.annotation.IntDef;
++import androidx.appcompat.content.res.AppCompatResources;
++import androidx.core.content.ContextCompat;
++import androidx.core.graphics.drawable.DrawableCompat;
++import androidx.core.graphics.Insets;
++import androidx.core.view.ViewCompat;
++import androidx.core.view.WindowInsetsCompat;
+ 
+ import org.chromium.base.Callback;
+ import org.chromium.base.CallbackController;
+@@ -26,6 +43,7 @@ import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.browser.compositor.CompositorViewHolder;
+ import org.chromium.chrome.browser.flags.ChromeFeatureList;
+ import org.chromium.chrome.browser.hub.HubColorScheme;
++import org.chromium.chrome.browser.hub.LoadHint;
+ import org.chromium.chrome.browser.hub.Pane;
+ import org.chromium.chrome.browser.hub.PaneHubController;
+ import org.chromium.chrome.browser.hub.PaneId;
+@@ -45,6 +63,7 @@ import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeController;
+ import org.chromium.chrome.browser.user_education.UserEducationHelper;
+ import org.chromium.chrome.tab_ui.R;
+ import org.chromium.components.sensitive_content.SensitiveContentFeatures;
++import org.chromium.ui.widget.ButtonCompat;
+ 
+ import java.lang.annotation.Retention;
+ import java.lang.annotation.RetentionPolicy;
+@@ -72,16 +91,20 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+         int OTHER = 4;
+     }
+ 
++    private static final long EMPTY_NEW_TAB_CLICK_DEBOUNCE_MS = 500L;
++
+     private final IncognitoTabModelObserver mIncognitoTabModelObserver =
+             new IncognitoTabModelObserver() {
+                 @Override
+                 public void wasFirstTabCreated() {
+                     mReferenceButtonDataSupplier.set(mReferenceButtonData);
++                    updateEmptyStateVisibility();
+                 }
+ 
+                 @Override
+                 public void didBecomeEmpty() {
+                     runIncognitoTabSwitcherPaneCleanup();
++                    updateEmptyStateVisibility();
+                 }
+             };
+ 
+@@ -107,6 +130,7 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+                     setNewTabButtonEnabledState(/* enabled= */ true);
+ 
+                     mHubSearchEnabledStateSupplier.set(true);
++                    updateEmptyStateVisibility();
+                 }
+ 
+                 @Override
+@@ -132,6 +156,8 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+     private int mLastClosedTabId;
+     private @Nullable IncognitoReauthController mIncognitoReauthController;
+     private @Nullable CallbackController mCallbackController;
++    private @Nullable FrameLayout mEmptyStateContainer;
++    private long mLastEmptyNewTabClickMs;
+ 
+     /**
+      * @param context The activity context.
+@@ -225,6 +251,7 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+         if (mCallbackController != null) {
+             mCallbackController.destroy();
+         }
++        mEmptyStateContainer = null;
+     }
+ 
+     @Override
+@@ -235,9 +262,16 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+         assumeNonNull(incognitoTabModel);
+         incognitoTabModel.addIncognitoObserver(mIncognitoTabModelObserver);
+         incognitoTabModel.addObserver(mTabModelObserver);
+-        if (incognitoTabModel.getCount() > 0) {
+-            mIncognitoTabModelObserver.wasFirstTabCreated();
+-        }
++        // Keep the Incognito pane button permanently available in HubToolbarView so mode switcher
++        // button coordinates never shift when 0 Incognito tabs are open.
++        mReferenceButtonDataSupplier.set(mReferenceButtonData);
++        updateEmptyStateVisibility();
++    }
++
++    @Override
++    public void notifyLoadHint(@LoadHint int loadHint) {
++        super.notifyLoadHint(loadHint);
++        updateEmptyStateVisibility();
+     }
+ 
+     @Override
+@@ -252,7 +286,8 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+ 
+     @Override
+     public boolean shouldEagerlyCreateCoordinator() {
+-        return mReferenceButtonDataSupplier.get() != null;
++        IncognitoTabModel incognitoTabModel = getIncognitoTabModel();
++        return incognitoTabModel != null && incognitoTabModel.getCount() > 0;
+     }
+ 
+     @Override
+@@ -300,6 +335,7 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+         }
+ 
+         setNewTabButtonEnabledState(/* enabled= */ !incognitoReauthShowing);
++        updateEmptyStateVisibility();
+     }
+ 
+     @Override
+@@ -331,7 +367,8 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+     }
+ 
+     private void clearReferenceButtonAndFocusTabSwitcher() {
+-        mReferenceButtonDataSupplier.set(null);
++        // Keep mReferenceButtonDataSupplier populated so the Hub mode switcher button remains
++        // visible and anchored at fixed coordinates even when 0 Incognito tabs exist.
+         if (isFocused()) {
+             PaneHubController controller = getPaneHubController();
+             assert controller != null : "isFocused requires a non-null PaneHubController.";
+@@ -362,6 +399,7 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+                     clearReferenceButtonAndFocusTabSwitcher();
+                     destroyTabSwitcherPaneCoordinator();
+                     mLastClosedTabId = Tab.INVALID_TAB_ID;
++                    updateEmptyStateVisibility();
+                 };
+ 
+         Runnable postedCleanUp =
+@@ -527,4 +565,143 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+         return mIncognitoReauthController != null
+                 && mIncognitoReauthController.isIncognitoReauthPending();
+     }
++
++    private void updateEmptyStateVisibility() {
++        IncognitoTabModel incognitoTabModel = getIncognitoTabModel();
++        boolean showEmptyState =
++                incognitoTabModel != null
++                        && incognitoTabModel.getCount() == 0
++                        && !isIncognitoReauthShowing()
++                        && !isIncognitoReauthPending();
++        if (!showEmptyState) {
++            if (mEmptyStateContainer != null) {
++                mEmptyStateContainer.setVisibility(View.GONE);
++            }
++            return;
++        }
++
++        FrameLayout emptyContainer = ensureEmptyStateContainer();
++        ViewGroup rootView = getRootView();
++        if (emptyContainer.getParent() != rootView) {
++            if (emptyContainer.getParent() instanceof ViewGroup oldParent) {
++                oldParent.removeView(emptyContainer);
++            }
++            rootView.addView(
++                    emptyContainer,
++                    new FrameLayout.LayoutParams(
++                            ViewGroup.LayoutParams.MATCH_PARENT,
++                            ViewGroup.LayoutParams.MATCH_PARENT));
++        }
++        emptyContainer.setVisibility(View.VISIBLE);
++        emptyContainer.bringToFront();
++        ViewCompat.requestApplyInsets(emptyContainer);
++    }
++
++    private FrameLayout ensureEmptyStateContainer() {
++        if (mEmptyStateContainer != null) {
++            return mEmptyStateContainer;
++        }
++        Context context = getRootView().getContext();
++        float density = context.getResources().getDisplayMetrics().density;
++        int dp8 = Math.round(8 * density);
++        int dp16 = Math.round(16 * density);
++        int dp20 = Math.round(20 * density);
++        int dp24 = Math.round(24 * density);
++        int dp48 = Math.round(48 * density);
++        int dp300 = Math.round(300 * density);
++
++        FrameLayout container = new FrameLayout(context);
++        container.setBackgroundColor(ContextCompat.getColor(context, R.color.default_bg_color_dark));
++        container.setClickable(false);
++        ViewCompat.setOnApplyWindowInsetsListener(
++                container,
++                (view, windowInsets) -> {
++                    Insets insets =
++                            windowInsets.getInsets(
++                                    WindowInsetsCompat.Type.systemBars()
++                                            | WindowInsetsCompat.Type.displayCutout());
++                    view.setPadding(insets.left, 0, insets.right, insets.bottom);
++                    return windowInsets;
++                });
++
++        LinearLayout content = new LinearLayout(context);
++        content.setOrientation(LinearLayout.VERTICAL);
++        content.setGravity(Gravity.CENTER_HORIZONTAL);
++        content.setPadding(dp24, dp24, dp24, dp24);
++
++        ImageView iconView = new ImageView(context);
++        iconView.setImageResource(R.drawable.ic_incognito);
++        iconView.setImageTintList(
++                ColorStateList.valueOf(
++                        ContextCompat.getColor(context, R.color.default_icon_color_light)));
++        iconView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
++        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp48, dp48);
++        content.addView(iconView, iconLp);
++
++        TextView titleView = new TextView(context);
++        titleView.setText(R.string.incognito_tab_switcher_empty_title);
++        titleView.setTextColor(ContextCompat.getColor(context, R.color.default_text_color_light));
++        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
++        titleView.setGravity(Gravity.CENTER);
++        LinearLayout.LayoutParams titleLp =
++                new LinearLayout.LayoutParams(
++                        ViewGroup.LayoutParams.WRAP_CONTENT,
++                        ViewGroup.LayoutParams.WRAP_CONTENT);
++        titleLp.topMargin = dp16;
++        content.addView(titleView, titleLp);
++
++        TextView subtitleView = new TextView(context);
++        subtitleView.setText(R.string.incognito_tab_switcher_empty_subtitle);
++        subtitleView.setTextColor(
++                ContextCompat.getColor(context, R.color.default_text_color_secondary_light));
++        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
++        subtitleView.setGravity(Gravity.CENTER);
++        subtitleView.setMaxWidth(dp300);
++        LinearLayout.LayoutParams subtitleLp =
++                new LinearLayout.LayoutParams(
++                        ViewGroup.LayoutParams.WRAP_CONTENT,
++                        ViewGroup.LayoutParams.WRAP_CONTENT);
++        subtitleLp.topMargin = dp8;
++        content.addView(subtitleView, subtitleLp);
++
++        ButtonCompat newTabButton =
++                new ButtonCompat(context, org.chromium.ui.R.style.FilledButtonThemeOverlay);
++        newTabButton.setText(R.string.button_new_incognito_tab);
++        newTabButton.setContentDescription(context.getString(R.string.button_new_incognito_tab));
++        newTabButton.setAllCaps(false);
++        newTabButton.setMinHeight(dp48);
++        newTabButton.setPadding(dp20, 0, dp20, 0);
++        Drawable plusIcon = AppCompatResources.getDrawable(context, R.drawable.new_tab_icon);
++        if (plusIcon != null) {
++            Drawable wrapped = DrawableCompat.wrap(plusIcon.mutate());
++            DrawableCompat.setTint(wrapped, newTabButton.getCurrentTextColor());
++            newTabButton.setCompoundDrawablesRelativeWithIntrinsicBounds(wrapped, null, null, null);
++            newTabButton.setCompoundDrawablePadding(dp8);
++        }
++        newTabButton.setOnClickListener(
++                v -> {
++                    long now = SystemClock.elapsedRealtime();
++                    if (now - mLastEmptyNewTabClickMs < EMPTY_NEW_TAB_CLICK_DEBOUNCE_MS) {
++                        return;
++                    }
++                    mLastEmptyNewTabClickMs = now;
++                    onNewTabButtonClicked(v);
++                });
++        LinearLayout.LayoutParams buttonLp =
++                new LinearLayout.LayoutParams(
++                        ViewGroup.LayoutParams.WRAP_CONTENT,
++                        ViewGroup.LayoutParams.WRAP_CONTENT);
++        buttonLp.topMargin = dp24;
++        content.addView(newTabButton, buttonLp);
++
++        FrameLayout.LayoutParams contentLp =
++                new FrameLayout.LayoutParams(
++                        ViewGroup.LayoutParams.WRAP_CONTENT,
++                        ViewGroup.LayoutParams.WRAP_CONTENT,
++                        Gravity.CENTER);
++        container.addView(content, contentLp);
++
++        mEmptyStateContainer = container;
++        return container;
++    }
+ }
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index d7610753a8..0a2086c170 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -8322,6 +8322,12 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the YeongduB
+       <message name="IDS_ENTERPRISE_SIGNALS_DISCLAIMER_SHEET_CLOSED" desc="Accessibility string read when the Enterprise Signals Disclaimer bottom sheet is closed.">
+         Enterprise signals disclaimer bottom sheet is closed
+       </message>
++      <message name="IDS_INCOGNITO_TAB_SWITCHER_EMPTY_TITLE" desc="Heading shown in the Incognito tab switcher when no Incognito tabs are open.">
++        No Incognito tabs
++      </message>
++      <message name="IDS_INCOGNITO_TAB_SWITCHER_EMPTY_SUBTITLE" desc="Privacy notice shown in the Incognito tab switcher when no Incognito tabs are open.">
++        Your browsing history, cookies, and site data are cleared when you close all Incognito tabs.
++      </message>
+     </messages>
+   </release>
+ </grit>
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
+index b78be8f53b..247e714322 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
+@@ -2182,4 +2182,6 @@
+ <translation id="932327136139879170">홈</translation>
+ <translation id="1146264177127154961">탭 전환</translation>
+ <translation id="3897092660631435901">메뉴</translation>
++<translation id="2990025507101398383">열려 있는 시크릿 탭이 없습니다</translation>
++<translation id="1875958675373913148">모든 시크릿 탭을 닫으면 방문 기록, 쿠키 및 사이트 데이터가 삭제됩니다.</translation>
+ </translationbundle>
+\ No newline at end of file
