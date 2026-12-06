@@ -1,0 +1,797 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Sun, 6 Dec 2026 22:55:00 +0900
+Subject: [PATCH 22] Add download location settings options, SAF folder picker UI, and per-download save-as prompt
+
+Updates Download settings to always expose 'Ask where to save files', replaces
+exposed Android/data paths with human-readable labels, adds Custom SAF folder
+selection via ACTION_OPEN_DOCUMENT_TREE, explicit App-Private folder option, and
+per-download ACTION_CREATE_DOCUMENT picker support, while fixing the async
+Spinner race and sanitizing user-entered filenames.
+---
+
+diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDialogBridge.java b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDialogBridge.java
+index a23aab300a..47f71a46c8 100644
+--- a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDialogBridge.java
++++ b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDialogBridge.java
+@@ -135,6 +135,7 @@ public class DownloadDialogBridge implements DownloadLocationDialogController {
+         mLocationDialogType = dialogType;
+         mSuggestedPath = suggestedPath;
+ 
++        mLocationDialog.setWindowAndroid(mWindowAndroid);
+         mLocationDialog.showDialog(
+                 mContext, mModalDialogManager, totalBytes, dialogType, suggestedPath, profile);
+     }
+diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/dialogs/DownloadLocationDialogCoordinator.java b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/dialogs/DownloadLocationDialogCoordinator.java
+index 7567a7cf5e..cc64b0a453 100644
+--- a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/dialogs/DownloadLocationDialogCoordinator.java
++++ b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/dialogs/DownloadLocationDialogCoordinator.java
+@@ -8,8 +8,12 @@ import static org.chromium.build.NullUtil.assertNonNull;
+ import static org.chromium.build.NullUtil.assumeNonNull;
+ import static org.chromium.chrome.browser.download.settings.DownloadDirectoryAdapter.NO_SELECTED_ITEM_ID;
+ 
++import android.app.Activity;
+ import android.content.Context;
++import android.content.Intent;
+ import android.content.res.Resources;
++import android.net.Uri;
++import android.webkit.MimeTypeMap;
+ import android.text.TextUtils;
+ import android.view.LayoutInflater;
+ import android.view.View;
+@@ -18,6 +22,7 @@ import android.widget.AdapterView;
+ import org.chromium.build.annotations.Initializer;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.browser.download.CustomDownloadLocationUtils;
+ import org.chromium.chrome.browser.download.DirectoryOption;
+ import org.chromium.chrome.browser.download.DownloadDialogBridge;
+ import org.chromium.chrome.browser.download.DownloadDirectoryProvider;
+@@ -31,7 +36,9 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
+ import org.chromium.chrome.browser.profiles.Profile;
+ import org.chromium.components.browser_ui.util.DownloadUtils;
+ import org.chromium.ui.UiUtils;
++import org.chromium.ui.base.WindowAndroid;
+ import org.chromium.ui.modaldialog.DialogDismissalCause;
++import org.chromium.ui.widget.Toast;
+ import org.chromium.ui.modaldialog.ModalDialogManager;
+ import org.chromium.ui.modaldialog.ModalDialogProperties;
+ import org.chromium.ui.modelutil.PropertyKey;
+@@ -68,6 +75,8 @@ public class DownloadLocationDialogCoordinator
+     private boolean mLocationDialogManaged;
+     private @Nullable DownloadDirectoryAdapter mDirectoryAdapter;
+     private @Nullable DownloadLocationHelper mDownloadLocationHelper;
++    private @Nullable WindowAndroid mWindowAndroid;
++    private @Nullable Uri mSystemPickedDocumentUri;
+ 
+     /**
+      * Initializes the download location dialog.
+@@ -78,6 +87,10 @@ public class DownloadLocationDialogCoordinator
+         mController = controller;
+     }
+ 
++    public void setWindowAndroid(@Nullable WindowAndroid windowAndroid) {
++        mWindowAndroid = windowAndroid;
++    }
++
+     /**
+      * Attempts to show the download location dialog. It may not actually be shown if there is only
+      * one directory available, or if dialog is already showing.
+@@ -129,6 +142,24 @@ public class DownloadLocationDialogCoordinator
+         if (mModalDialogManager == null) return;
+         switch (buttonType) {
+             case ModalDialogProperties.ButtonType.POSITIVE:
++                if (mCustomView != null && mWindowAndroid != null) {
++                    DirectoryOption option = mCustomView.getDirectoryOption();
++                    String safeFileName = sanitizeFileName(mCustomView.getFileName());
++                    if (option != null
++                            && option.type
++                                    == DirectoryOption.DownloadLocationDirectoryType
++                                            .SYSTEM_PICKER) {
++                        launchCreateDocumentPicker(model, safeFileName);
++                        return;
++                    }
++                    if (option != null
++                            && option.type
++                                    == DirectoryOption.DownloadLocationDirectoryType.CUSTOM_SAF
++                            && !CustomDownloadLocationUtils.hasValidCustomTreeAccess()) {
++                        launchCustomTreeReauthorizePicker(model);
++                        return;
++                    }
++                }
+                 mModalDialogManager.dismissDialog(
+                         model, DialogDismissalCause.POSITIVE_BUTTON_CLICKED);
+                 break;
+@@ -140,6 +171,71 @@ public class DownloadLocationDialogCoordinator
+         }
+     }
+ 
++    private void launchCreateDocumentPicker(PropertyModel model, String fileName) {
++        WindowAndroid windowAndroid = mWindowAndroid;
++        if (windowAndroid == null) return;
++        String mimeType = "application/octet-stream";
++        int dot = fileName.lastIndexOf('.');
++        if (dot >= 0 && dot + 1 < fileName.length()) {
++            String ext = fileName.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
++            String guessed = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
++            if (!TextUtils.isEmpty(guessed)) {
++                mimeType = guessed;
++            }
++        }
++        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
++        intent.addCategory(Intent.CATEGORY_OPENABLE);
++        intent.setType(mimeType);
++        intent.putExtra(Intent.EXTRA_TITLE, fileName);
++        windowAndroid.showIntent(
++                intent,
++                (resultCode, data) -> {
++                    if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
++                        return;
++                    }
++                    mSystemPickedDocumentUri = data.getData();
++                    if (mModalDialogManager != null) {
++                        mModalDialogManager.dismissDialog(
++                                model, DialogDismissalCause.POSITIVE_BUTTON_CLICKED);
++                    }
++                },
++                null);
++    }
++
++    private void launchCustomTreeReauthorizePicker(PropertyModel model) {
++        WindowAndroid windowAndroid = mWindowAndroid;
++        if (windowAndroid == null) return;
++        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
++        intent.addFlags(
++                Intent.FLAG_GRANT_READ_URI_PERMISSION
++                        | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
++                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
++                        | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
++        windowAndroid.showIntent(
++                intent,
++                (resultCode, data) -> {
++                    if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
++                        return;
++                    }
++                    if (!CustomDownloadLocationUtils.setCustomTreeUri(data.getData())) {
++                        if (mContext != null) {
++                            Toast.makeText(
++                                            mContext,
++                                            R.string.download_location_custom_folder_unavailable,
++                                            Toast.LENGTH_LONG)
++                                    .show();
++                        }
++                        return;
++                    }
++                    DownloadDirectoryProvider.getInstance().invalidateCache();
++                    if (mModalDialogManager != null) {
++                        mModalDialogManager.dismissDialog(
++                                model, DialogDismissalCause.POSITIVE_BUTTON_CLICKED);
++                    }
++                },
++                null);
++    }
++
+     @Override
+     public void onDismiss(@Nullable PropertyModel model, int dismissalCause) {
+         switch (dismissalCause) {
+@@ -156,12 +252,14 @@ public class DownloadLocationDialogCoordinator
+         }
+         mDialogModel = null;
+         mCustomView = null;
++        mSystemPickedDocumentUri = null;
+         resetDialogState();
+     }
+ 
+     // Drop references to per-dialog activity-scoped objects so the (long-lived) coordinator
+     // does not keep them alive after a dialog is dismissed.
+     private void resetDialogState() {
++        mWindowAndroid = null;
+         mContext = null;
+         mModalDialogManager = null;
+         mSuggestedPath = null;
+@@ -208,7 +305,10 @@ public class DownloadLocationDialogCoordinator
+                 });
+         mDownloadLocationHelper = new DownloadLocationHelperImpl(mProfile);
+         mDirectoryAdapter = new DownloadDirectoryAdapter(mContext, this);
+-        mDirectoryAdapter.update();
++        mDirectoryAdapter.setIncludeSystemSaveAsEntry(mWindowAndroid != null);
++        // Populate synchronously using already-fetched dirs so tapping Download immediately never
++        // observes an unpopulated Spinner adapter.
++        mDirectoryAdapter.updateWithDirectories(dirs);
+         mPropertyModelChangeProcessor =
+                 PropertyModelChangeProcessor.create(
+                         mDownloadLocationDialogModel,
+@@ -345,20 +445,42 @@ public class DownloadLocationDialogCoordinator
+             @Nullable String fileName,
+             @Nullable DirectoryOption directoryOption,
+             boolean dontShowAgain) {
+-        // If there's no file location, treat as a cancellation.
+-        if (directoryOption == null || directoryOption.location == null || fileName == null) {
++        assumeNonNull(mProfile);
++        assert mController != null;
++
++        if (mSystemPickedDocumentUri != null) {
++            Uri pickedUri = mSystemPickedDocumentUri;
++            mSystemPickedDocumentUri = null;
++            mController.onDownloadLocationDialogComplete(
++                    pickedUri.toString(), /* didUserConfirm= */ true);
++            return;
++        }
++
++        String safeFileName = sanitizeFileName(fileName);
++        if (directoryOption == null || directoryOption.location == null || safeFileName.isEmpty()) {
++            cancel();
++            return;
++        }
++
++        if (directoryOption.type == DirectoryOption.DownloadLocationDirectoryType.CUSTOM_SAF
++                && !CustomDownloadLocationUtils.hasValidCustomTreeAccess()) {
++            if (mContext != null) {
++                Toast.makeText(
++                                mContext,
++                                R.string.download_location_custom_folder_unavailable,
++                                Toast.LENGTH_LONG)
++                        .show();
++            }
+             cancel();
+             return;
+         }
+ 
+-        assumeNonNull(mProfile);
+         // Update native with new path.
+         DownloadDialogBridge.setDownloadAndSaveFileDefaultDirectory(
+                 mProfile, directoryOption.location);
+ 
+-        File file = new File(directoryOption.location, fileName);
++        File file = new File(directoryOption.location, safeFileName);
+ 
+-        assert mController != null;
+         mController.onDownloadLocationDialogComplete(
+                 file.getAbsolutePath(), /* didUserConfirm= */ true);
+ 
+@@ -373,6 +495,15 @@ public class DownloadLocationDialogCoordinator
+         }
+     }
+ 
++    private static String sanitizeFileName(@Nullable String fileName) {
++        if (TextUtils.isEmpty(fileName)) return "download";
++        String sanitized = fileName.replace('/', '_').replace('\\', '_').replace("\0", "").trim();
++        if (sanitized.isEmpty() || ".".equals(sanitized) || "..".equals(sanitized)) {
++            return "download";
++        }
++        return sanitized;
++    }
++
+     private void cancel() {
+         assert mController != null;
+         mController.onDownloadLocationDialogCanceled();
+diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadDirectoryAdapter.java b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadDirectoryAdapter.java
+index e5072da896..0d6f2aebb6 100644
+--- a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadDirectoryAdapter.java
++++ b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadDirectoryAdapter.java
+@@ -15,6 +15,7 @@ import android.widget.TextView;
+ 
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.browser.download.CustomDownloadLocationUtils;
+ import org.chromium.chrome.browser.download.DirectoryOption;
+ import org.chromium.chrome.browser.download.DownloadDirectoryProvider;
+ import org.chromium.chrome.browser.download.R;
+@@ -61,6 +62,8 @@ public class DownloadDirectoryAdapter extends ArrayAdapter<Object> {
+     private final Context mContext;
+     private final LayoutInflater mLayoutInflater;
+     protected Delegate mDelegate;
++    private boolean mIncludeCustomFolderPickerEntry;
++    private boolean mIncludeSystemSaveAsEntry;
+ 
+     private final List<DirectoryOption> mCanonicalOptions = new ArrayList<>();
+     private final List<DirectoryOption> mAdditionalOptions = new ArrayList<>();
+@@ -141,9 +144,32 @@ public class DownloadDirectoryAdapter extends ArrayAdapter<Object> {
+         titleText.setText(directoryOption.name);
+         titleText.setEnabled(enabled);
+         summaryText.setEnabled(enabled);
+-        if (enabled) {
+-            summaryText.setText(
+-                    StringUtils.getAvailableBytesForUi(mContext, directoryOption.availableSpace));
++        summaryText.setVisibility(View.VISIBLE);
++        if (directoryOption.type == DirectoryOption.DownloadLocationDirectoryType.SYSTEM_PICKER) {
++            summaryText.setVisibility(View.GONE);
++        } else if (directoryOption.type == DirectoryOption.DownloadLocationDirectoryType.CUSTOM_SAF) {
++            if (CustomDownloadLocationUtils.getCustomTreeUriString() == null) {
++                summaryText.setText(R.string.download_location_custom_folder_choose);
++            } else if (directoryOption.availableSpace == 0) {
++                summaryText.setText(R.string.download_location_custom_folder_unavailable);
++            } else {
++                String folderName = CustomDownloadLocationUtils.getCustomTreeDisplayName(mContext);
++                summaryText.setText(
++                        folderName != null
++                                ? folderName
++                                : mContext.getString(R.string.download_location_custom_folder_title));
++            }
++        } else if (enabled) {
++            if (directoryOption.type == DirectoryOption.DownloadLocationDirectoryType.DEFAULT) {
++                summaryText.setText(
++                        mContext.getString(R.string.download_location_public_default_path)
++                                + " • "
++                                + StringUtils.getAvailableBytesForUi(
++                                        mContext, directoryOption.availableSpace));
++            } else {
++                summaryText.setText(
++                        StringUtils.getAvailableBytesForUi(mContext, directoryOption.availableSpace));
++            }
+         } else {
+             if (mErrorOptions.isEmpty()) {
+                 summaryText.setText(mContext.getText(R.string.download_location_not_enough_space));
+@@ -158,10 +184,24 @@ public class DownloadDirectoryAdapter extends ArrayAdapter<Object> {
+         return view;
+     }
+ 
++    public void setIncludeCustomFolderPickerEntry(boolean include) {
++        mIncludeCustomFolderPickerEntry = include;
++    }
++
++    public void setIncludeSystemSaveAsEntry(boolean include) {
++        mIncludeSystemSaveAsEntry = include;
++    }
++
+     @Override
+     public boolean isEnabled(int position) {
+         DirectoryOption directoryOption = (DirectoryOption) getItem(position);
+-        return directoryOption != null && directoryOption.availableSpace != 0;
++        if (directoryOption == null) return false;
++        if (directoryOption.type == DirectoryOption.DownloadLocationDirectoryType.CUSTOM_SAF
++                || directoryOption.type
++                        == DirectoryOption.DownloadLocationDirectoryType.SYSTEM_PICKER) {
++            return true;
++        }
++        return directoryOption.availableSpace != 0;
+     }
+ 
+     /**
+@@ -256,7 +296,7 @@ public class DownloadDirectoryAdapter extends ArrayAdapter<Object> {
+         return mErrorOptions.isEmpty();
+     }
+ 
+-    /** Update the list of items. */
++    /** Update the list of items asynchronously from {@link DownloadDirectoryProvider}. */
+     public void update() {
+         mCanonicalOptions.clear();
+         mAdditionalOptions.clear();
+@@ -270,13 +310,38 @@ public class DownloadDirectoryAdapter extends ArrayAdapter<Object> {
+                         });
+     }
+ 
++    /** Synchronously populates the adapter with already-retrieved directory options. */
++    public void updateWithDirectories(ArrayList<DirectoryOption> dirs) {
++        mCanonicalOptions.clear();
++        mAdditionalOptions.clear();
++        mErrorOptions.clear();
++        onDirectoryOptionsRetrieved(dirs);
++    }
++
+     private void onDirectoryOptionsRetrieved(ArrayList<DirectoryOption> dirs) {
+         int numOtherAdditionalDirectories = 0;
++        boolean hasCustomSaf = false;
+         for (DirectoryOption dir : dirs) {
+             DirectoryOption directory = (DirectoryOption) dir.clone();
+             switch (directory.type) {
+                 case DirectoryOption.DownloadLocationDirectoryType.DEFAULT:
+-                    directory.name = mContext.getString(R.string.menu_downloads);
++                    directory.name =
++                            mContext.getString(R.string.download_location_public_default_title);
++                    mCanonicalOptions.add(directory);
++                    break;
++                case DirectoryOption.DownloadLocationDirectoryType.CUSTOM_SAF:
++                    hasCustomSaf = true;
++                    String customName =
++                            mContext.getString(R.string.download_location_custom_folder_title);
++                    if (directory.name != null && !directory.name.isEmpty()) {
++                        customName = customName + " (" + directory.name + ")";
++                    }
++                    directory.name = customName;
++                    mCanonicalOptions.add(directory);
++                    break;
++                case DirectoryOption.DownloadLocationDirectoryType.APP_PRIVATE:
++                    directory.name =
++                            mContext.getString(R.string.download_location_app_private_title);
+                     mCanonicalOptions.add(directory);
+                     break;
+                 case DirectoryOption.DownloadLocationDirectoryType.ADDITIONAL:
+@@ -300,6 +365,25 @@ public class DownloadDirectoryAdapter extends ArrayAdapter<Object> {
+             }
+         }
+ 
++        if (mIncludeCustomFolderPickerEntry && !hasCustomSaf) {
++            mCanonicalOptions.add(
++                    new DirectoryOption(
++                            mContext.getString(R.string.download_location_custom_folder_title),
++                            null,
++                            0L,
++                            0L,
++                            DirectoryOption.DownloadLocationDirectoryType.CUSTOM_SAF));
++        }
++        if (mIncludeSystemSaveAsEntry) {
++            mAdditionalOptions.add(
++                    new DirectoryOption(
++                            mContext.getString(R.string.download_location_pick_system_save_as),
++                            null,
++                            Long.MAX_VALUE,
++                            Long.MAX_VALUE,
++                            DirectoryOption.DownloadLocationDirectoryType.SYSTEM_PICKER));
++        }
++
+         // Setup the selection.
+         initSelectedIdFromPref();
+ 
+diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadLocationPreference.java b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadLocationPreference.java
+index 53b09d4691..eabc351409 100644
+--- a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadLocationPreference.java
++++ b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadLocationPreference.java
+@@ -18,6 +18,7 @@ import androidx.preference.DialogPreference;
+ import org.chromium.build.annotations.Initializer;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.browser.download.CustomDownloadLocationUtils;
+ import org.chromium.chrome.browser.download.DirectoryOption;
+ import org.chromium.chrome.browser.download.R;
+ import org.chromium.chrome.browser.download.settings.DownloadDirectoryAdapter.DownloadLocationHelper;
+@@ -41,6 +42,7 @@ public class DownloadLocationPreference extends DialogPreference
+         SettingsUtils.initializePreferenceDefaults(context, attrs, this);
+         setDialogLayoutResource(R.layout.download_location_preference);
+         mAdapter = new DownloadLocationPreferenceAdapter(getContext(), this);
++        mAdapter.setIncludeCustomFolderPickerEntry(true);
+     }
+ 
+     /** Set the helper to access and update the default download location. */
+@@ -50,17 +52,59 @@ public class DownloadLocationPreference extends DialogPreference
+         mAdapter.update();
+     }
+ 
++    public void setOnChooseCustomFolderListener(@Nullable Runnable listener) {
++        mAdapter.setOnChooseCustomFolderListener(listener);
++    }
++
++    public void reload() {
++        mAdapter.update();
++    }
++
+     /** Updates the summary that shows the download location directory. */
+     public void updateSummary() {
+-        if (mAdapter.getSelectedItemId() < 0) return;
++        if (mAdapter.getSelectedItemId() < 0) {
++            String current =
++                    mLocationHelper != null ? mLocationHelper.getDownloadDefaultDirectory() : null;
++            if (CustomDownloadLocationUtils.isSafCustomPath(current)
++                    && !CustomDownloadLocationUtils.hasValidCustomTreeAccess()) {
++                setSummary(
++                        getContext()
++                                .getString(R.string.download_location_custom_folder_unavailable));
++            }
++            return;
++        }
+ 
+         DirectoryOption directoryOption =
+                 (DirectoryOption) mAdapter.getItem(mAdapter.getSelectedItemId());
+         assertNonNull(directoryOption);
++        String displayLocation = directoryOption.location != null ? directoryOption.location : "";
++        if (directoryOption.type == DirectoryOption.DownloadLocationDirectoryType.DEFAULT) {
++            displayLocation =
++                    getContext().getString(R.string.download_location_public_default_path);
++        } else if (directoryOption.type
++                == DirectoryOption.DownloadLocationDirectoryType.CUSTOM_SAF) {
++            String folderName = CustomDownloadLocationUtils.getCustomTreeDisplayName(getContext());
++            if (!CustomDownloadLocationUtils.hasValidCustomTreeAccess()) {
++                displayLocation =
++                        getContext()
++                                .getString(R.string.download_location_custom_folder_unavailable);
++            } else if (folderName != null) {
++                displayLocation = folderName;
++            }
++        } else if (directoryOption.type
++                == DirectoryOption.DownloadLocationDirectoryType.APP_PRIVATE) {
++            displayLocation =
++                    getContext().getString(R.string.download_location_app_private_summary);
++        }
++
+         final SpannableStringBuilder summaryBuilder = new SpannableStringBuilder();
+-        summaryBuilder.append(directoryOption.name);
+-        summaryBuilder.append(" ");
+-        summaryBuilder.append(directoryOption.location);
++        if (directoryOption.name != null) {
++            summaryBuilder.append(directoryOption.name);
++        }
++        if (!displayLocation.isEmpty()) {
++            summaryBuilder.append(" ");
++            summaryBuilder.append(displayLocation);
++        }
+         if (directoryOption.name != null) {
+             summaryBuilder.setSpan(
+                     new StyleSpan(Typeface.BOLD),
+diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadLocationPreferenceAdapter.java b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadLocationPreferenceAdapter.java
+index c819e4542c..4e614c3e56 100644
+--- a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadLocationPreferenceAdapter.java
++++ b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadLocationPreferenceAdapter.java
+@@ -15,6 +15,7 @@ import android.widget.TextView;
+ import org.chromium.base.metrics.RecordHistogram;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.browser.download.CustomDownloadLocationUtils;
+ import org.chromium.chrome.browser.download.DirectoryOption;
+ import org.chromium.chrome.browser.download.R;
+ import org.chromium.chrome.browser.download.StringUtils;
+@@ -25,6 +26,8 @@ import org.chromium.chrome.browser.download.StringUtils;
+ @NullMarked
+ public class DownloadLocationPreferenceAdapter extends DownloadDirectoryAdapter
+         implements OnClickListener {
++    private @Nullable Runnable mOnChooseCustomFolderListener;
++
+     /** Constructor of DownloadLocationPreferenceAdapter. */
+     public DownloadLocationPreferenceAdapter(Context context, Delegate delegate) {
+         super(context, delegate);
+@@ -59,10 +62,52 @@ public class DownloadLocationPreferenceAdapter extends DownloadDirectoryAdapter
+         titleText.setText(directoryOption.name);
+ 
+         TextView summaryText = view.findViewById(R.id.description);
+-        if (isEnabled(position)) {
+-            String summary =
++        summaryText.setVisibility(View.VISIBLE);
++        radioButton.setEnabled(isEnabled(position));
++        titleText.setEnabled(isEnabled(position));
++        summaryText.setEnabled(isEnabled(position));
++        if (directoryOption.type == DirectoryOption.DownloadLocationDirectoryType.CUSTOM_SAF) {
++            String customSummary;
++            if (CustomDownloadLocationUtils.getCustomTreeUriString() == null) {
++                customSummary =
++                        getContext().getString(R.string.download_location_custom_folder_choose);
++            } else if (!CustomDownloadLocationUtils.hasValidCustomTreeAccess()) {
++                customSummary =
++                        getContext()
++                                .getString(R.string.download_location_custom_folder_unavailable);
++            } else {
++                String folderName =
++                        CustomDownloadLocationUtils.getCustomTreeDisplayName(getContext());
++                customSummary =
++                        (folderName != null
++                                        ? folderName
++                                        : getContext()
++                                                .getString(
++                                                        R.string
++                                                                .download_location_custom_folder_title))
++                                + " • "
++                                + getContext()
++                                        .getString(R.string.download_location_custom_folder_choose);
++            }
++            summaryText.setText(customSummary);
++            radioButton.setContentDescription(directoryOption.name + " " + customSummary);
++        } else if (isEnabled(position)) {
++            String bytesSummary =
+                     StringUtils.getAvailableBytesForUi(
+                             getContext(), directoryOption.availableSpace);
++            String summary = bytesSummary;
++            if (directoryOption.type == DirectoryOption.DownloadLocationDirectoryType.DEFAULT) {
++                summary =
++                        getContext().getString(R.string.download_location_public_default_path)
++                                + " • "
++                                + bytesSummary;
++            } else if (directoryOption.type
++                    == DirectoryOption.DownloadLocationDirectoryType.APP_PRIVATE) {
++                summary =
++                        getContext().getString(R.string.download_location_app_private_summary)
++                                + " • "
++                                + bytesSummary;
++            }
+             summaryText.setText(summary);
+ 
+             // Build description for accessibility.
+@@ -87,12 +132,22 @@ public class DownloadLocationPreferenceAdapter extends DownloadDirectoryAdapter
+         return view;
+     }
+ 
++    public void setOnChooseCustomFolderListener(@Nullable Runnable listener) {
++        mOnChooseCustomFolderListener = listener;
++    }
++
+     @Override
+     public void onClick(View v) {
+         int selectedId = (int) v.getTag();
+         DirectoryOption option = (DirectoryOption) getItem(selectedId);
+         if (option == null) return;
+ 
++        if (option.type == DirectoryOption.DownloadLocationDirectoryType.CUSTOM_SAF
++                && mOnChooseCustomFolderListener != null) {
++            mOnChooseCustomFolderListener.run();
++            return;
++        }
++
+         // Update the native pref, which persists the download directory selected by the user.
+         DownloadLocationHelper helper = mDelegate.getDownloadLocationHelper();
+         if (helper != null) {
+diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadSettings.java b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadSettings.java
+index 14ba929ceb..24262a1454 100644
+--- a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadSettings.java
++++ b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/settings/DownloadSettings.java
+@@ -4,9 +4,14 @@
+ 
+ package org.chromium.chrome.browser.download.settings;
+ 
++import android.app.Activity;
+ import android.content.Context;
++import android.content.Intent;
++import android.net.Uri;
+ import android.os.Bundle;
+ 
++import androidx.activity.result.ActivityResultLauncher;
++import androidx.activity.result.contract.ActivityResultContracts;
+ import androidx.preference.Preference;
+ 
+ import org.chromium.base.DeviceInfo;
+@@ -15,6 +20,7 @@ import org.chromium.base.supplier.ObservableSuppliers;
+ import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.browser.download.CustomDownloadLocationUtils;
+ import org.chromium.chrome.browser.download.DownloadDialogBridge;
+ import org.chromium.chrome.browser.download.DownloadDirectoryProvider;
+ import org.chromium.chrome.browser.download.DownloadPromptStatus;
+@@ -32,6 +38,9 @@ import org.chromium.components.browser_ui.settings.ManagedPreferenceDelegate;
+ import org.chromium.components.browser_ui.settings.SettingsUtils;
+ import org.chromium.components.browser_ui.settings.search.SettingsIndexData;
+ import org.chromium.components.user_prefs.UserPrefs;
++import org.chromium.ui.widget.Toast;
++
++import java.io.File;
+ 
+ /** Fragment containing Download settings. */
+ @NullMarked
+@@ -47,6 +56,44 @@ public class DownloadSettings extends ChromeBaseSettingsFragment
+     private ChromeSwitchPreference mAutoOpenPdfEnabledPref;
+     private final SettableMonotonicObservableSupplier<String> mPageTitle =
+             ObservableSuppliers.createMonotonic();
++    private @Nullable ActivityResultLauncher<Intent> mOpenCustomFolderLauncher;
++
++    @Override
++    public void onCreate(@Nullable Bundle savedInstanceState) {
++        super.onCreate(savedInstanceState);
++        mOpenCustomFolderLauncher =
++                registerForActivityResult(
++                        new ActivityResultContracts.StartActivityForResult(),
++                        result -> {
++                            if (result.getResultCode() != Activity.RESULT_OK
++                                    || result.getData() == null) {
++                                return;
++                            }
++                            Uri treeUri = result.getData().getData();
++                            if (treeUri == null
++                                    || !CustomDownloadLocationUtils.setCustomTreeUri(treeUri)) {
++                                if (getContext() != null) {
++                                    Toast.makeText(
++                                                    getContext(),
++                                                    R.string
++                                                            .download_location_custom_folder_unavailable,
++                                                    Toast.LENGTH_LONG)
++                                            .show();
++                                }
++                                return;
++                            }
++                            File sentinelDir =
++                                    CustomDownloadLocationUtils.getSafCustomSentinelDirectory();
++                            if (sentinelDir != null) {
++                                DownloadDialogBridge.setDownloadAndSaveFileDefaultDirectory(
++                                        getProfile(), sentinelDir.getAbsolutePath());
++                            }
++                            DownloadDirectoryProvider.getInstance().invalidateCache();
++                            if (mLocationChangePref != null) {
++                                mLocationChangePref.reload();
++                            }
++                        });
++    }
+ 
+     @Override
+     public void onCreatePreferences(@Nullable Bundle savedInstanceState, @Nullable String s) {
+@@ -71,6 +118,7 @@ public class DownloadSettings extends ChromeBaseSettingsFragment
+ 
+         mLocationChangePref = (DownloadLocationPreference) findPreference(PREF_LOCATION_CHANGE);
+         mLocationChangePref.setDownloadLocationHelper(new DownloadLocationHelperImpl(getProfile()));
++        mLocationChangePref.setOnChooseCustomFolderListener(this::launchCustomFolderPicker);
+ 
+         mAutoOpenPdfEnabledPref =
+                 (ChromeSwitchPreference) findPreference(PREF_AUTO_OPEN_PDF_ENABLED);
+@@ -89,12 +137,26 @@ public class DownloadSettings extends ChromeBaseSettingsFragment
+         }
+     }
+ 
+-    private static boolean shouldHideLocationPromptPref(Profile profile) {
+-        if (isSystemFileDialogEnabled()) {
+-            return false;
++    private void launchCustomFolderPicker() {
++        var dialogFragment =
++                getParentFragmentManager().findFragmentByTag(DownloadLocationPreferenceDialog.TAG);
++        if (dialogFragment instanceof DownloadLocationPreferenceDialog prefDialog) {
++            prefDialog.dismissAllowingStateLoss();
+         }
+-        return PdfUtils.shouldOpenPdfInline(profile.isOffTheRecord())
+-                && DownloadDirectoryProvider.getSecondaryStorageDownloadDirectories().isEmpty();
++        if (mOpenCustomFolderLauncher == null) return;
++        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
++        intent.addFlags(
++                Intent.FLAG_GRANT_READ_URI_PERMISSION
++                        | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
++                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
++                        | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
++        mOpenCustomFolderLauncher.launch(intent);
++    }
++
++    private static boolean shouldHideLocationPromptPref(Profile profile) {
++        // Always expose "Ask where to save files" even when inline PDF viewing is enabled and
++        // without an SD card, since Public, Custom SAF, and App-Private locations are supported.
++        return false;
+     }
+ 
+     private static boolean isSystemFileDialogEnabled() {
+diff --git a/chrome/browser/download/download_target_determiner.cc b/chrome/browser/download/download_target_determiner.cc
+index 3fc1b3d2c0..1a21f7f211 100644
+--- a/chrome/browser/download/download_target_determiner.cc
++++ b/chrome/browser/download/download_target_determiner.cc
+@@ -807,7 +807,8 @@ void DownloadTargetDeterminer::RequestConfirmationDone(
+           base::FilePath::FromUTF16Unsafe(display_name_u16).BaseName();
+     }
+   }
+-  if (result == DownloadConfirmationResult::CONFIRMED_WITH_DIALOG) {
++  if (result == DownloadConfirmationResult::CONFIRMED_WITH_DIALOG &&
++      !virtual_path_.IsContentUri()) {
+     // Double check the user-selected path is valid by looping back.
+     is_checking_dialog_confirmed_path_ = true;
+     if (confirmation_reason_ != DownloadConfirmationReason::PREFERENCE) {
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index 37df9c0897..265f1dd3a1 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -8340,6 +8340,30 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the YeongduB
+       <message name="IDS_OPEN_IN_REGULAR_MODE_DIALOG_MESSAGE" desc="Warning message before opening an Incognito page in a regular tab.">
+         Opening this page in a regular tab may save it to your browsing history and use your regular profile cookies and site data.
+       </message>
++      <message name="IDS_DOWNLOAD_LOCATION_PUBLIC_DEFAULT_TITLE" desc="Title for the public Download folder option in Download settings.">
++        Default download folder
++      </message>
++      <message name="IDS_DOWNLOAD_LOCATION_PUBLIC_DEFAULT_PATH" desc="Human-readable location label for the public Android Download folder.">
++        Internal storage/Download
++      </message>
++      <message name="IDS_DOWNLOAD_LOCATION_CUSTOM_FOLDER_TITLE" desc="Title for the user-selected custom SAF download folder option.">
++        Custom folder
++      </message>
++      <message name="IDS_DOWNLOAD_LOCATION_CUSTOM_FOLDER_CHOOSE" desc="Subtitle prompting user to pick a custom SAF folder.">
++        Choose a folder…
++      </message>
++      <message name="IDS_DOWNLOAD_LOCATION_CUSTOM_FOLDER_UNAVAILABLE" desc="Error message shown when access to a custom download folder was revoked or lost.">
++        Selected download folder is unavailable. Please choose a download location again.
++      </message>
++      <message name="IDS_DOWNLOAD_LOCATION_APP_PRIVATE_TITLE" desc="Title for the app-private download folder option.">
++        App-private downloads folder
++      </message>
++      <message name="IDS_DOWNLOAD_LOCATION_APP_PRIVATE_SUMMARY" desc="Summary describing the app-private download directory.">
++        Stored only inside app storage
++      </message>
++      <message name="IDS_DOWNLOAD_LOCATION_PICK_SYSTEM_SAVE_AS" desc="Spinner item in the download dialog to pick an exact save path via Android's document picker.">
++        Choose another location…
++      </message>
+     </messages>
+   </release>
+ </grit>
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
+index 6f9219c7cc..afcfd54a3b 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
+@@ -2188,4 +2188,12 @@
+ <translation id="1622720679436057638">일반 탭에서 현재 페이지 열기</translation>
+ <translation id="1179490644277913537">일반 탭에서 여시겠습니까?</translation>
+ <translation id="4322334081097463253">이 페이지를 일반 탭에서 열면 방문 기록에 저장될 수 있으며 일반 프로필의 쿠키 및 사이트 데이터가 사용됩니다.</translation>
++<translation id="1228559408755628690">기본 다운로드 폴더</translation>
++<translation id="4275501662986435488">내부 저장소/Download</translation>
++<translation id="7571839740285792197">사용자 지정 폴더</translation>
++<translation id="1526554283997934851">폴더 선택…</translation>
++<translation id="8172448409414079045">선택한 다운로드 폴더에 접근할 수 없습니다. 저장 위치를 다시 선택하세요.</translation>
++<translation id="7685188267950273125">앱 전용 다운로드 폴더</translation>
++<translation id="3904896371629582367">앱 전용 저장소 내부에 저장</translation>
++<translation id="1177267558686997591">다른 위치에 저장…</translation>
+ </translationbundle>
+\ No newline at end of file

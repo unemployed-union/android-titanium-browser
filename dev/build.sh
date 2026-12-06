@@ -271,8 +271,9 @@ case "$command_name" in
         ;;
     update)
         [[ $# == 1 || ( $# == 2 && $option == --local ) ||
+           ( $# == 3 && $option == --local && $option_value == --applied ) ||
            ( $# == 3 && $option == --against && -n $option_value ) ]] ||
-            fail 'Use update [--local | --against WORKSPACE].'
+            fail 'Use update [--local [--applied] | --against WORKSPACE].'
         ;;
     fetch|host-deps|setup|sync|patch|prepare|toolchain|build|rebuild|clean|check-key|sign|verify|status|errors)
         [[ $# -le 1 ]] || fail 'Unexpected command arguments.'
@@ -388,9 +389,7 @@ run() {
     [[ $(git -C "$root/vanadium" rev-parse "refs/tags/$VANADIUM_TAG^{commit}") == "$VANADIUM_COMMIT" ]] ||
         fail "Fetch the pinned Vanadium tag $VANADIUM_TAG."
     local recipe
-    recipe=$(cd "$root"; sha256sum .gclient build.sh common.sh patch.sh dev/versions.env \
-        extensions/{bundle.py,BUILD.gn,stage_bundled_extensions.inc} res/{icon.sh,icon.svg,drawable/themed_app_icon.xml} |
-        sha256sum | cut -d' ' -f1)
+    recipe=$(recipe_digest)
     if [[ -f $state/recipe ]]; then
         [[ $(cat "$state/recipe") == "$recipe" ]] ||
             fail 'Upstream build inputs changed. Use a separate workspace for this revision.'

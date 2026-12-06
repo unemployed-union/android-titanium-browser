@@ -128,6 +128,16 @@ check_update() (
     if [[ $option == --against ]]; then candidate=$(realpath -e -- "$option_value"); fi
     [[ -s $candidate/state/titanium ]] || fail 'Prepare a Titanium baseline with ./dev.sh sync and ./dev.sh patch first.'
     read -r revision _ < "$candidate/state/titanium"
+    if [[ $option == --local && $option_value == --applied ]]; then
+        local applied_digest applied_head
+        [[ -f $candidate/state/recipe && -f $candidate/state/personal ]] ||
+            fail 'Prepare the candidate workspace and apply its patches first.'
+        [[ $(cat "$candidate/state/recipe") == "$(recipe_digest)" ]] ||
+            fail 'Prepared Titanium recipe differs from the candidate checkout.'
+        read -r applied_digest applied_head < "$candidate/state/personal"
+        [[ $applied_digest == "$(personal_digest)" && $applied_head == "$(head_at "$candidate/src")" ]] ||
+            fail 'Prepared personal source differs from the candidate checkout. Run ./dev.sh patch.'
+    fi
     local scratch object_dir patch
     local -a patches=("$root"/patches/yeongdu/*.patch)
     scratch=$(mktemp -d)

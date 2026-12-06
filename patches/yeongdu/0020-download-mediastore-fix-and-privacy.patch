@@ -1,0 +1,267 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Sun, 6 Dec 2026 22:55:00 +0900
+Subject: [PATCH 20] Fix Android MediaStore download publishing, Incognito privacy, FileProvider paths, and package migration
+
+Ensures DownloadDelegateImpl is registered during browser native initialization
+before downloads execute DetermineLocalPath(), sanitizes URL schemes, MIME
+types, and filenames before MediaStore PendingParams insertion with a generic
+octet-stream retry, prevents Incognito originating/referrer URLs from entering
+public MediaStore, exposes app-private download directories via FileProvider,
+and migrates stale cross-package Android/data paths in DownloadPrefs.
+---
+
+diff --git a/chrome/android/java/res_template/xml/file_paths.xml b/chrome/android/java/res_template/xml/file_paths.xml
+index 0eb99298ea..2d8672d03c 100644
+--- a/chrome/android/java/res_template/xml/file_paths.xml
++++ b/chrome/android/java/res_template/xml/file_paths.xml
+@@ -21,5 +21,7 @@ found in the LICENSE file.
+          content:// URIs for downloads. This may no longer work if/when users
+          are allowed to save files elsewhere. -->
+     <external-path name="downloads" path="Download/" />
++    <external-files-path name="app_downloads" path="Download/" />
++    <external-files-path name="private_downloads" path="PrivateDownloads/" />
+     <external-files-path name="net_export" path="Download/net-export/" />
+ </paths>
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/init/ProcessInitializationHandler.java b/chrome/android/java/src/org/chromium/chrome/browser/init/ProcessInitializationHandler.java
+index e1506ca3f7..4161e75408 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/init/ProcessInitializationHandler.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/init/ProcessInitializationHandler.java
+@@ -60,8 +60,10 @@ import org.chromium.chrome.browser.content_capture.ContentCaptureHistoryDeletion
+ import org.chromium.chrome.browser.crash.CrashUploadCountStore;
+ import org.chromium.chrome.browser.crash.LogcatExtractionRunnable;
+ import org.chromium.chrome.browser.crash.MinidumpUploadServiceImpl;
++import org.chromium.chrome.browser.download.DownloadDelegateImpl;
+ import org.chromium.chrome.browser.download.DownloadManagerService;
+ import org.chromium.chrome.browser.download.OfflineContentAvailabilityStatusProvider;
++import org.chromium.components.download.DownloadCollectionBridge;
+ import org.chromium.chrome.browser.feedback.FeedbackPolicyManager;
+ import org.chromium.chrome.browser.firstrun.TosDialogBehaviorSharedPrefInvalidator;
+ import org.chromium.chrome.browser.flags.ChromeFeatureList;
+@@ -478,6 +480,7 @@ public class ProcessInitializationHandler {
+     @CallSuper
+     protected void handlePostNativeInitializationFollowingActivityInit() {
+         FileProviderUtils.setFileProviderUtil(new FileProviderHelper());
++        DownloadCollectionBridge.setDownloadDelegate(new DownloadDelegateImpl());
+ 
+         // When a child process crashes, search for the most recent minidump for the child's process
+         // ID and attach a logcat to it. Then upload it to the crash server. Note that the logcat
+diff --git a/chrome/browser/download/chrome_download_manager_delegate.cc b/chrome/browser/download/chrome_download_manager_delegate.cc
+index ef34eed137..59147e651b 100644
+--- a/chrome/browser/download/chrome_download_manager_delegate.cc
++++ b/chrome/browser/download/chrome_download_manager_delegate.cc
+@@ -1970,7 +1970,8 @@ void ChromeDownloadManagerDelegate::DetermineLocalPath(
+     return;
+   }
+ #endif
+-  download::DetermineLocalPath(download, virtual_path, std::move(callback));
++  download::DetermineLocalPath(download, virtual_path, std::move(callback),
++                               profile_->IsOffTheRecord());
+ }
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+@@ -2832,12 +2833,15 @@ void ChromeDownloadManagerDelegate::RequestIncognitoSavePackageConfirmationDone(
+         web_contents, 0 /* total_bytes */,
+         DownloadLocationDialogType::FORCE_PROMPT, mhtml_path,
+         base::BindOnce(&OnSavePackageDownloadDialogClosed,
+-                       web_contents->GetURL(), std::move(callback)));
++                       profile_->IsOffTheRecord() ? GURL()
++                                                  : web_contents->GetURL(),
++                       std::move(callback)));
+     return;
+   }
+ 
+   download::DetermineSavePackagePath(
+-      web_contents->GetURL(), suggested_path,
++      profile_->IsOffTheRecord() ? GURL() : web_contents->GetURL(),
++      suggested_path,
+       base::BindOnce(
+           &ChromeDownloadManagerDelegate::OnDetermineSavePackagePathDone,
+           weak_ptr_factory_.GetWeakPtr(), web_contents->GetWeakPtr(),
+diff --git a/chrome/browser/download/download_prefs.cc b/chrome/browser/download/download_prefs.cc
+index 2c70b38cd1..650cf07bce 100644
+--- a/chrome/browser/download/download_prefs.cc
++++ b/chrome/browser/download/download_prefs.cc
+@@ -255,6 +255,30 @@ DownloadPrefs::DownloadPrefs(Profile* profile) : profile_(profile) {
+   should_open_pdf_in_system_reader_ =
+       prefs->GetBoolean(prefs::kOpenPdfDownloadInSystemReader);
+ #endif
++#if BUILDFLAG(IS_ANDROID)
++  // Migrate stale package-scoped Android/data/<old_package>/ paths (for example
++  // from an earlier package ID) to this app's default Download sentinel while
++  // preserving valid user-selected directories and all existing files/history.
++  {
++    const base::FilePath default_dir = GetDefaultDownloadDirectoryForProfile();
++    const base::FilePath current_pkg_data_dir = default_dir.DirName().DirName();
++    const char* const kAndroidPathPrefs[] = {prefs::kDownloadDefaultDirectory,
++                                             prefs::kSaveFileDefaultDirectory};
++    for (const char* path_pref : kAndroidPathPrefs) {
++      if (!prefs->FindPreference(path_pref)->IsUserControlled()) {
++        continue;
++      }
++      const base::FilePath stored = prefs->GetFilePath(path_pref);
++      const std::string& stored_str = stored.value();
++      if (stored_str.find("/Android/data/") != std::string::npos &&
++          stored != current_pkg_data_dir &&
++          !current_pkg_data_dir.IsParent(stored)) {
++        prefs->SetFilePath(path_pref, default_dir);
++      }
++    }
++  }
++#endif
++
+   // Update the download directory if the pref is from user pref store.
+   if (prefs->FindPreference(prefs::kDownloadDefaultDirectory)
+           ->IsUserControlled()) {
+diff --git a/components/download/internal/common/android/java/src/org/chromium/components/download/DownloadCollectionBridge.java b/components/download/internal/common/android/java/src/org/chromium/components/download/DownloadCollectionBridge.java
+index 71f80fe733..3aae5765a5 100644
+--- a/components/download/internal/common/android/java/src/org/chromium/components/download/DownloadCollectionBridge.java
++++ b/components/download/internal/common/android/java/src/org/chromium/components/download/DownloadCollectionBridge.java
+@@ -305,20 +305,75 @@ public class DownloadCollectionBridge {
+      * @param referrer Referrer of the download.
+      * @return Uri created for the pending session, or null if failed.
+      */
++    private static @Nullable Uri sanitizeHttpUri(@Nullable String rawUrl) {
++        if (TextUtils.isEmpty(rawUrl)) return null;
++        try {
++            Uri parsed = Uri.parse(rawUrl).normalizeScheme();
++            String scheme = parsed.getScheme();
++            if ("http".equals(scheme) || "https".equals(scheme)) {
++                return parsed;
++            }
++        } catch (Exception ignored) {
++        }
++        return null;
++    }
++
++    private static String sanitizeMimeType(@Nullable String mimeType) {
++        if (mimeType == null) return "application/octet-stream";
++        String cleaned = mimeType.trim();
++        int semi = cleaned.indexOf(';');
++        if (semi >= 0) {
++            cleaned = cleaned.substring(0, semi).trim();
++        }
++        int slash = cleaned.indexOf('/');
++        if (cleaned.isEmpty() || slash <= 0 || slash == cleaned.length() - 1) {
++            return "application/octet-stream";
++        }
++        return cleaned;
++    }
++
++    protected static String sanitizeFileName(@Nullable String fileName) {
++        if (TextUtils.isEmpty(fileName)) return "download";
++        String sanitized = fileName.replace('/', '_').replace('\\', '_').replace("\0", "").trim();
++        if (sanitized.isEmpty() || ".".equals(sanitized) || "..".equals(sanitized)) {
++            return "download";
++        }
++        return sanitized;
++    }
++
+     private static @Nullable Uri createPendingSessionInternal(
+             final String fileName,
+             final String mimeType,
+             final String originalUrl,
+             final String referrer) {
++        String safeFileName = sanitizeFileName(fileName);
+         PendingParams pendingParams =
+-                createPendingParams(fileName, mimeType, originalUrl, referrer);
++                createPendingParams(safeFileName, mimeType, originalUrl, referrer);
+         pendingParams.setExpirationTime(getNewExpirationTime());
+         try {
+-            return MediaStoreUtils.createPending(
+-                    ContextUtils.getApplicationContext(), pendingParams);
++            Uri uri =
++                    MediaStoreUtils.createPending(
++                            ContextUtils.getApplicationContext(), pendingParams);
++            if (uri != null) return uri;
+         } catch (Exception e) {
+-            return null;
++            Log.w(TAG, "MediaStore createPending failed for mime=%s", mimeType, e);
++        }
++
++        // Some Android MediaStore providers reject custom or unrecognized MIME types on insert.
++        // Fall back once to application/octet-stream before giving up.
++        if (!"application/octet-stream".equalsIgnoreCase(mimeType)) {
++            PendingParams fallbackParams =
++                    createPendingParams(
++                            safeFileName, "application/octet-stream", originalUrl, referrer);
++            fallbackParams.setExpirationTime(getNewExpirationTime());
++            try {
++                return MediaStoreUtils.createPending(
++                        ContextUtils.getApplicationContext(), fallbackParams);
++            } catch (Exception e) {
++                Log.w(TAG, "MediaStore createPending fallback failed", e);
++            }
+         }
++        return null;
+     }
+ 
+     /**
+@@ -336,11 +391,20 @@ public class DownloadCollectionBridge {
+             final String originalUrl,
+             final String referrer) {
+         Uri downloadsUri = Downloads.EXTERNAL_CONTENT_URI;
+-        String newMimeType =
+-                sDownloadDelegate.remapGenericMimeType(mimeType, originalUrl, fileName);
+-        PendingParams pendingParams = new PendingParams(downloadsUri, fileName, newMimeType);
++        String safeFileName = sanitizeFileName(fileName);
++        String remapped =
++                sDownloadDelegate.remapGenericMimeType(
++                        sanitizeMimeType(mimeType), originalUrl, safeFileName);
++        String safeMimeType = sanitizeMimeType(remapped);
++        PendingParams pendingParams = new PendingParams(downloadsUri, safeFileName, safeMimeType);
+         Uri originalUri = sDownloadDelegate.parseOriginalUrl(originalUrl);
+-        Uri referrerUri = TextUtils.isEmpty(referrer) ? null : Uri.parse(referrer);
++        if (originalUri != null) {
++            String origScheme = originalUri.normalizeScheme().getScheme();
++            if (!"http".equals(origScheme) && !"https".equals(origScheme)) {
++                originalUri = null;
++            }
++        }
++        Uri referrerUri = sanitizeHttpUri(referrer);
+         pendingParams.setDownloadUri(originalUri);
+         pendingParams.setRefererUri(referrerUri);
+         return pendingParams;
+diff --git a/components/download/internal/common/download_utils.cc b/components/download/internal/common/download_utils.cc
+index 320e2eadf7..dfdff53094 100644
+--- a/components/download/internal/common/download_utils.cc
++++ b/components/download/internal/common/download_utils.cc
+@@ -870,16 +870,22 @@ size_t GetDownloadFileBufferSize() {
+ 
+ void DetermineLocalPath(DownloadItem* download,
+                         const base::FilePath& virtual_path,
+-                        LocalPathCallback callback) {
++                        LocalPathCallback callback,
++                        bool is_off_the_record) {
+ #if BUILDFLAG(IS_ANDROID)
+   if ((!download->IsTransient() &&
+        DownloadCollectionBridge::ShouldPublishDownload(virtual_path)) ||
+       virtual_path.IsContentUri()) {
++    // Never write Incognito originating or referrer URLs into public MediaStore.
++    GURL media_original_url =
++        is_off_the_record ? GURL() : download->GetOriginalUrl();
++    GURL media_referrer_url =
++        is_off_the_record ? GURL() : download->GetReferrerUrl();
+     GetDownloadTaskRunner()->PostTaskAndReplyWithResult(
+         FROM_HERE,
+         base::BindOnce(&CreateIntermediateUri,
+                        // Safe because we control download file lifetime.
+-                       download->GetOriginalUrl(), download->GetReferrerUrl(),
++                       media_original_url, media_referrer_url,
+                        virtual_path,
+                        virtual_path.IsContentUri()
+                            ? download->GetFileNameToReportUser()
+diff --git a/components/download/public/common/download_utils.h b/components/download/public/common/download_utils.h
+index 44c9aeeaa5..42fd92cd80 100644
+--- a/components/download/public/common/download_utils.h
++++ b/components/download/public/common/download_utils.h
+@@ -134,7 +134,8 @@ using LocalPathCallback =
+ COMPONENTS_DOWNLOAD_EXPORT
+ void DetermineLocalPath(DownloadItem* download,
+                         const base::FilePath& virtual_path,
+-                        LocalPathCallback callback);
++                        LocalPathCallback callback,
++                        bool is_off_the_record = false);
+ 
+ #if BUILDFLAG(IS_ANDROID)
+ // Determine the file path for the save package file given the `suggested_path`.

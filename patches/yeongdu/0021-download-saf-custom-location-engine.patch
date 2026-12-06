@@ -1,0 +1,659 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Sun, 6 Dec 2026 22:55:00 +0900
+Subject: [PATCH 21] Add custom SAF tree folder and explicit app-private download backend
+
+Adds CustomDownloadLocationUtils to manage persisted ACTION_OPEN_DOCUMENT_TREE
+permissions and direct DocumentsContract creation/duplicate checking without
+full-file memory buffering or unsafe path translation, plus an explicit
+App-Private download directory distinct from public MediaStore downloads.
+---
+
+diff --git a/chrome/browser/download/android/BUILD.gn b/chrome/browser/download/android/BUILD.gn
+index 629b02b6dc..41b0978c42 100644
+--- a/chrome/browser/download/android/BUILD.gn
++++ b/chrome/browser/download/android/BUILD.gn
+@@ -10,6 +10,7 @@ import("//third_party/jni_zero/jni_zero.gni")
+ # the base module.
+ android_library("file_provider_java") {
+   sources = [
++    "java/src/org/chromium/chrome/browser/download/CustomDownloadLocationUtils.java",
+     "java/src/org/chromium/chrome/browser/download/DirectoryOption.java",
+     "java/src/org/chromium/chrome/browser/download/DownloadDirectoryProvider.java",
+     "java/src/org/chromium/chrome/browser/download/DownloadFileProvider.java",
+diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/CustomDownloadLocationUtils.java b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/CustomDownloadLocationUtils.java
+new file mode 100644
+index 0000000000..718757187f
+--- /dev/null
++++ b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/CustomDownloadLocationUtils.java
+@@ -0,0 +1,306 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.download;
++
++import android.content.ContentResolver;
++import android.content.Context;
++import android.content.Intent;
++import android.content.UriPermission;
++import android.database.Cursor;
++import android.net.Uri;
++import android.os.Environment;
++import android.provider.DocumentsContract;
++import android.text.TextUtils;
++
++import org.chromium.base.ContextUtils;
++import org.chromium.base.Log;
++import org.chromium.base.PathUtils;
++import org.chromium.base.StrictModeContext;
++import org.chromium.base.task.PostTask;
++import org.chromium.base.task.TaskTraits;
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++
++import java.io.File;
++import java.util.List;
++
++/** Helper for custom SAF tree folders and explicit app-private download directories. */
++@NullMarked
++public final class CustomDownloadLocationUtils {
++    private static final String TAG = "CustomDownloadDir";
++    public static final String PREF_CUSTOM_DOWNLOAD_TREE_URI = "Chrome.Download.CustomTreeUri";
++    public static final String SAF_CUSTOM_SENTINEL_NAME = ".saf_custom";
++    public static final String APP_PRIVATE_DIR_NAME = "PrivateDownloads";
++
++    private static volatile @Nullable Runnable sCustomFolderErrorNotifier;
++
++    private CustomDownloadLocationUtils() {}
++
++    /** Registers a UI-thread error notifier invoked when custom SAF access is missing/revoked. */
++    public static void setCustomFolderErrorNotifier(@Nullable Runnable notifier) {
++        sCustomFolderErrorNotifier = notifier;
++    }
++
++    public static @Nullable String getCustomTreeUriString() {
++        try (StrictModeContext ignored = StrictModeContext.allowDiskReads()) {
++            String value =
++                    ContextUtils.getAppSharedPreferences()
++                            .getString(PREF_CUSTOM_DOWNLOAD_TREE_URI, null);
++            return TextUtils.isEmpty(value) ? null : value;
++        }
++    }
++
++    public static @Nullable Uri getCustomTreeUri() {
++        String raw = getCustomTreeUriString();
++        if (raw == null) return null;
++        try {
++            return Uri.parse(raw);
++        } catch (Exception e) {
++            return null;
++        }
++    }
++
++    /**
++     * Persists the selected SAF directory tree URI and acquires persistable read/write
++     * permissions. Returns true only if persistable permissions and directory write checks succeed.
++     */
++    public static boolean setCustomTreeUri(@Nullable Uri treeUri) {
++        Context context = ContextUtils.getApplicationContext();
++        ContentResolver resolver = context.getContentResolver();
++        String oldUriStr = getCustomTreeUriString();
++
++        if (treeUri == null) {
++            try (StrictModeContext ignored = StrictModeContext.allowDiskWrites()) {
++                ContextUtils.getAppSharedPreferences()
++                        .edit()
++                        .remove(PREF_CUSTOM_DOWNLOAD_TREE_URI)
++                        .apply();
++            }
++            return true;
++        }
++
++        try {
++            int flags =
++                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
++            resolver.takePersistableUriPermission(treeUri, flags);
++        } catch (Exception e) {
++            Log.w(TAG, "Failed to take persistable URI permission", e);
++            return false;
++        }
++
++        if (!isTreeUriAccessible(context, treeUri)) {
++            return false;
++        }
++
++        String newUriStr = treeUri.toString();
++        if (oldUriStr != null && !oldUriStr.equals(newUriStr)) {
++            try {
++                resolver.releasePersistableUriPermission(
++                        Uri.parse(oldUriStr),
++                        Intent.FLAG_GRANT_READ_URI_PERMISSION
++                                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
++            } catch (Exception ignored) {
++            }
++        }
++        try (StrictModeContext ignored = StrictModeContext.allowDiskWrites()) {
++            ContextUtils.getAppSharedPreferences()
++                    .edit()
++                    .putString(PREF_CUSTOM_DOWNLOAD_TREE_URI, newUriStr)
++                    .apply();
++        }
++        return true;
++    }
++
++    public static @Nullable File getSafCustomSentinelDirectory() {
++        String primaryDir = PathUtils.getDownloadsDirectory();
++        if (TextUtils.isEmpty(primaryDir)) return null;
++        return new File(primaryDir, SAF_CUSTOM_SENTINEL_NAME);
++    }
++
++    public static @Nullable File getAppPrivateDownloadDirectory() {
++        try (StrictModeContext ignored = StrictModeContext.allowDiskWrites()) {
++            File dir =
++                    ContextUtils.getApplicationContext().getExternalFilesDir(APP_PRIVATE_DIR_NAME);
++            if (dir != null && !dir.exists()) {
++                dir.mkdirs();
++            }
++            return dir;
++        } catch (Exception e) {
++            Log.w(TAG, "Failed to resolve app-private download directory", e);
++            return null;
++        }
++    }
++
++    public static boolean isSafCustomPath(@Nullable String path) {
++        if (TextUtils.isEmpty(path)) return false;
++        File sentinel = getSafCustomSentinelDirectory();
++        return matchesOrChild(path, sentinel);
++    }
++
++    public static boolean isAppPrivatePath(@Nullable String path) {
++        if (TextUtils.isEmpty(path)) return false;
++        File appPrivateDir = getAppPrivateDownloadDirectory();
++        return matchesOrChild(path, appPrivateDir);
++    }
++
++    private static boolean matchesOrChild(String path, @Nullable File dir) {
++        if (dir == null) return false;
++        String base = dir.getAbsolutePath();
++        return path.equals(base) || path.startsWith(base + File.separator);
++    }
++
++    public static boolean hasValidCustomTreeAccess() {
++        Uri treeUri = getCustomTreeUri();
++        if (treeUri == null) return false;
++        return isTreeUriAccessible(ContextUtils.getApplicationContext(), treeUri);
++    }
++
++    private static boolean isTreeUriAccessible(Context context, Uri treeUri) {
++        ContentResolver resolver = context.getContentResolver();
++        List<UriPermission> persisted = resolver.getPersistedUriPermissions();
++        boolean hasPersistedWrite = false;
++        for (UriPermission perm : persisted) {
++            if (treeUri.equals(perm.getUri()) && perm.isReadPermission() && perm.isWritePermission()) {
++                hasPersistedWrite = true;
++                break;
++            }
++        }
++        if (!hasPersistedWrite) {
++            return false;
++        }
++
++        try {
++            String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
++            Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId);
++            try (Cursor cursor =
++                    resolver.query(
++                            docUri,
++                            new String[] {
++                                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
++                                DocumentsContract.Document.COLUMN_FLAGS,
++                            },
++                            null,
++                            null,
++                            null)) {
++                if (cursor == null || !cursor.moveToFirst()) return false;
++                int flagsIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS);
++                if (flagsIdx >= 0) {
++                    int docFlags = cursor.getInt(flagsIdx);
++                    return (docFlags & DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE) != 0;
++                }
++                return true;
++            }
++        } catch (Exception e) {
++            Log.w(TAG, "Custom SAF tree is inaccessible", e);
++            return false;
++        }
++    }
++
++    public static @Nullable String getCustomTreeDisplayName(Context context) {
++        Uri treeUri = getCustomTreeUri();
++        if (treeUri == null) return null;
++        ContentResolver resolver = context.getContentResolver();
++        try {
++            String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
++            Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId);
++            try (Cursor cursor =
++                    resolver.query(
++                            docUri,
++                            new String[] {DocumentsContract.Document.COLUMN_DISPLAY_NAME},
++                            null,
++                            null,
++                            null)) {
++                if (cursor != null && cursor.moveToFirst()) {
++                    String name = cursor.getString(0);
++                    if (!TextUtils.isEmpty(name)) {
++                        return name;
++                    }
++                }
++            }
++            int colon = treeDocId.indexOf(':');
++            if (colon >= 0 && colon + 1 < treeDocId.length()) {
++                return treeDocId.substring(colon + 1);
++            }
++            return treeDocId;
++        } catch (Exception e) {
++            return null;
++        }
++    }
++
++    public static boolean fileNameExistsInCustomTree(String fileName) {
++        Uri treeUri = getCustomTreeUri();
++        if (treeUri == null || TextUtils.isEmpty(fileName)) return false;
++        Context context = ContextUtils.getApplicationContext();
++        if (!isTreeUriAccessible(context, treeUri)) return false;
++
++        try {
++            String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
++            Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId);
++            try (Cursor cursor =
++                    context.getContentResolver()
++                            .query(
++                                    childrenUri,
++                                    new String[] {DocumentsContract.Document.COLUMN_DISPLAY_NAME},
++                                    null,
++                                    null,
++                                    null)) {
++                if (cursor == null) return false;
++                while (cursor.moveToNext()) {
++                    String existing = cursor.getString(0);
++                    if (existing != null && existing.equalsIgnoreCase(fileName)) {
++                        return true;
++                    }
++                }
++            }
++        } catch (Exception e) {
++            Log.w(TAG, "Failed to query child documents in custom SAF tree", e);
++        }
++        return false;
++    }
++
++    public static @Nullable Uri createDocumentInCustomTree(String fileName, String mimeType) {
++        Context context = ContextUtils.getApplicationContext();
++        Uri treeUri = getCustomTreeUri();
++        if (treeUri == null || !isTreeUriAccessible(context, treeUri)) {
++            Runnable notifier = sCustomFolderErrorNotifier;
++            if (notifier != null) {
++                PostTask.postTask(TaskTraits.UI_DEFAULT, notifier);
++            }
++            return null;
++        }
++
++        String safeFileName = sanitizeFileName(fileName);
++        String safeMimeType = TextUtils.isEmpty(mimeType) ? "application/octet-stream" : mimeType;
++        ContentResolver resolver = context.getContentResolver();
++        try {
++            String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
++            Uri parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId);
++            Uri created =
++                    DocumentsContract.createDocument(
++                            resolver, parentDocUri, safeMimeType, safeFileName);
++            if (created != null) return created;
++            if (!"application/octet-stream".equalsIgnoreCase(safeMimeType)) {
++                return DocumentsContract.createDocument(
++                        resolver, parentDocUri, "application/octet-stream", safeFileName);
++            }
++        } catch (Exception e) {
++            Log.w(TAG, "Failed to create document in custom SAF tree", e);
++        }
++        return null;
++    }
++
++    public static String getPublicDownloadFallbackLabel() {
++        return Environment.DIRECTORY_DOWNLOADS;
++    }
++
++    private static String sanitizeFileName(@Nullable String fileName) {
++        if (TextUtils.isEmpty(fileName)) return "download";
++        String sanitized = fileName.replace('/', '_').replace('\\', '_').replace("\0", "").trim();
++        if (sanitized.isEmpty() || ".".equals(sanitized) || "..".equals(sanitized)) {
++            return "download";
++        }
++        return sanitized;
++    }
++}
+diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DirectoryOption.java b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DirectoryOption.java
+index 75e82c9779..4caeb752ac 100644
+--- a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DirectoryOption.java
++++ b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DirectoryOption.java
+@@ -20,15 +20,21 @@ public class DirectoryOption {
+     @IntDef({
+         DownloadLocationDirectoryType.DEFAULT,
+         DownloadLocationDirectoryType.ADDITIONAL,
+-        DownloadLocationDirectoryType.ERROR
++        DownloadLocationDirectoryType.ERROR,
++        DownloadLocationDirectoryType.CUSTOM_SAF,
++        DownloadLocationDirectoryType.APP_PRIVATE,
++        DownloadLocationDirectoryType.SYSTEM_PICKER
+     })
+     @Retention(RetentionPolicy.SOURCE)
+     public @interface DownloadLocationDirectoryType {
+         int DEFAULT = 0;
+         int ADDITIONAL = 1;
+         int ERROR = 2;
++        int CUSTOM_SAF = 3;
++        int APP_PRIVATE = 4;
++        int SYSTEM_PICKER = 5;
+ 
+-        int NUM_ENTRIES = 3;
++        int NUM_ENTRIES = 6;
+     }
+ 
+     /** Name of the current download directory. */
+diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDelegateImpl.java b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDelegateImpl.java
+index 2a06c13594..bc5b52b631 100644
+--- a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDelegateImpl.java
++++ b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDelegateImpl.java
+@@ -4,17 +4,30 @@
+ 
+ package org.chromium.chrome.browser.download;
+ 
++import android.content.Context;
+ import android.net.Uri;
+ 
++import org.chromium.base.ContextUtils;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.components.browser_ui.util.DownloadUtils;
+ import org.chromium.components.download.DownloadDelegate;
++import org.chromium.ui.widget.Toast;
+ 
+ /** Utility class that implements DownloadDelegate. */
+ @NullMarked
+ public class DownloadDelegateImpl extends DownloadDelegate {
+-    public DownloadDelegateImpl() {}
++    public DownloadDelegateImpl() {
++        CustomDownloadLocationUtils.setCustomFolderErrorNotifier(
++                () -> {
++                    Context ctx = ContextUtils.getApplicationContext();
++                    Toast.makeText(
++                                    ctx,
++                                    R.string.download_location_custom_folder_unavailable,
++                                    Toast.LENGTH_LONG)
++                            .show();
++                });
++    }
+ 
+     @Override
+     public String remapGenericMimeType(String mimeType, String url, String filename) {
+@@ -30,4 +43,27 @@ public class DownloadDelegateImpl extends DownloadDelegate {
+     public boolean isDownloadOnSDCard(String filePath) {
+         return DownloadDirectoryProvider.isDownloadOnSDCard(filePath);
+     }
++
++    @Override
++    public boolean shouldPublishToCollection(String filePath) {
++        return !isDownloadOnSDCard(filePath)
++                && !CustomDownloadLocationUtils.isAppPrivatePath(filePath);
++    }
++
++    @Override
++    public boolean isCustomTreePath(String filePath) {
++        return CustomDownloadLocationUtils.isSafCustomPath(filePath);
++    }
++
++    @Override
++    public boolean fileNameExistsInCustomTree(String filePath, String fileName) {
++        return CustomDownloadLocationUtils.fileNameExistsInCustomTree(fileName);
++    }
++
++    @Override
++    public @Nullable Uri createIntermediateUriInCustomTree(
++            String filePath, String fileName, String mimeType) {
++        String remapped = remapGenericMimeType(mimeType, "", fileName);
++        return CustomDownloadLocationUtils.createDocumentInCustomTree(fileName, remapped);
++    }
+ }
+diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDirectoryProvider.java b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDirectoryProvider.java
+index 85cf53bf5d..fffd064e89 100644
+--- a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDirectoryProvider.java
++++ b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDirectoryProvider.java
+@@ -114,6 +114,29 @@ public class DownloadDirectoryProvider {
+             dirs.add(defaultOption);
+             recordDirectoryType(DirectoryOption.DownloadLocationDirectoryType.DEFAULT);
+ 
++            if (CustomDownloadLocationUtils.getCustomTreeUriString() != null) {
++                File customSentinel = CustomDownloadLocationUtils.getSafCustomSentinelDirectory();
++                if (customSentinel != null) {
++                    boolean accessible = CustomDownloadLocationUtils.hasValidCustomTreeAccess();
++                    dirs.add(
++                            new DirectoryOption(
++                                    CustomDownloadLocationUtils.getCustomTreeDisplayName(
++                                            ContextUtils.getApplicationContext()),
++                                    customSentinel.getAbsolutePath(),
++                                    accessible ? defaultDirectory.getUsableSpace() : 0L,
++                                    defaultDirectory.getTotalSpace(),
++                                    DirectoryOption.DownloadLocationDirectoryType.CUSTOM_SAF));
++                }
++            }
++
++            File appPrivateDir = CustomDownloadLocationUtils.getAppPrivateDownloadDirectory();
++            if (appPrivateDir != null) {
++                dirs.add(
++                        toDirectoryOption(
++                                appPrivateDir,
++                                DirectoryOption.DownloadLocationDirectoryType.APP_PRIVATE));
++            }
++
+             // Retrieve additional directories, i.e. the external SD card directory. This doesn't
+             // include the legacy directories on Q+.
+             mExternalStorageDirectory = Environment.getExternalStorageDirectory().getAbsolutePath();
+@@ -218,6 +241,11 @@ public class DownloadDirectoryProvider {
+      * Get all available download directories.
+      * @param callback The callback that carries the result of all download directories.
+      */
++    /** Invalidates cached directory options so subsequent queries re-read storage state. */
++    public void invalidateCache() {
++        mNeedsUpdate = true;
++    }
++
+     public void getAllDirectoriesOptions(Callback<ArrayList<DirectoryOption>> callback) {
+         // Use cache value.
+         if (!mNeedsUpdate && mDirectoriesReady) {
+diff --git a/components/download/internal/common/android/download_collection_bridge.cc b/components/download/internal/common/android/download_collection_bridge.cc
+index 70ed4feb9b..32169c6347 100644
+--- a/components/download/internal/common/android/download_collection_bridge.cc
++++ b/components/download/internal/common/android/download_collection_bridge.cc
+@@ -35,10 +35,23 @@ base::FilePath DownloadCollectionBridge::CreateIntermediateUriForPublish(
+     const GURL& referrer_url,
+     const base::FilePath& file_name,
+     const std::string& mime_type) {
++  return CreateIntermediateUriForPublish(original_url, referrer_url,
++                                         base::FilePath(), file_name,
++                                         mime_type);
++}
++
++// static
++base::FilePath DownloadCollectionBridge::CreateIntermediateUriForPublish(
++    const GURL& original_url,
++    const GURL& referrer_url,
++    const base::FilePath& virtual_path,
++    const base::FilePath& file_name,
++    const std::string& mime_type) {
+   std::string content_uri =
+-      Java_DownloadCollectionBridge_createIntermediateUriForPublish(
+-          base::android::AttachCurrentThread(), file_name.value(), mime_type,
+-          original_url.spec(), referrer_url.spec());
++      Java_DownloadCollectionBridge_createIntermediateUriForPublishForPath(
++          base::android::AttachCurrentThread(), virtual_path.value(),
++          file_name.value(), mime_type, original_url.spec(),
++          referrer_url.spec());
+   return base::FilePath(content_uri);
+ }
+ 
+@@ -117,6 +130,18 @@ bool DownloadCollectionBridge::FileNameExists(const base::FilePath& file_name) {
+       base::android::AttachCurrentThread(), file_name.value());
+ }
+ 
++// static
++bool DownloadCollectionBridge::FileNameExistsInDirectory(
++    const base::FilePath& target_path) {
++  if (g_existing_file_names) {
++    return g_existing_file_names->find(target_path.BaseName()) !=
++           g_existing_file_names->end();
++  }
++  return Java_DownloadCollectionBridge_fileNameExistsForPath(
++      base::android::AttachCurrentThread(), target_path.value(),
++      target_path.BaseName().value());
++}
++
+ // static
+ bool DownloadCollectionBridge::RenameDownloadUri(
+     const base::FilePath& download_uri,
+diff --git a/components/download/internal/common/android/download_collection_bridge.h b/components/download/internal/common/android/download_collection_bridge.h
+index 0acd843457..4aa512c9b0 100644
+--- a/components/download/internal/common/android/download_collection_bridge.h
++++ b/components/download/internal/common/android/download_collection_bridge.h
+@@ -29,6 +29,12 @@ class COMPONENTS_DOWNLOAD_EXPORT DownloadCollectionBridge {
+       const GURL& referrer_url,
+       const base::FilePath& file_name,
+       const std::string& mime_type);
++  static base::FilePath CreateIntermediateUriForPublish(
++      const GURL& original_url,
++      const GURL& referrer_url,
++      const base::FilePath& virtual_path,
++      const base::FilePath& file_name,
++      const std::string& mime_type);
+   // Returns whether a download needs to be published.
+   // Can be called on any thread.
+   static bool ShouldPublishDownload(const base::FilePath& file_path);
+@@ -56,6 +62,7 @@ class COMPONENTS_DOWNLOAD_EXPORT DownloadCollectionBridge {
+   // Checks whether a file name exists.
+   // Called on non UI thread.
+   static bool FileNameExists(const base::FilePath& file_name);
++  static bool FileNameExistsInDirectory(const base::FilePath& target_path);
+ 
+   // Renames a content URI download to |new_display_name|. Returns true on
+   // success, and false otherwise.
+diff --git a/components/download/internal/common/android/java/src/org/chromium/components/download/DownloadCollectionBridge.java b/components/download/internal/common/android/java/src/org/chromium/components/download/DownloadCollectionBridge.java
+index 3aae5765a5..a3374c79b1 100644
+--- a/components/download/internal/common/android/java/src/org/chromium/components/download/DownloadCollectionBridge.java
++++ b/components/download/internal/common/android/java/src/org/chromium/components/download/DownloadCollectionBridge.java
+@@ -83,6 +83,22 @@ public class DownloadCollectionBridge {
+      * @param originalUrl Originating URL of the download.
+      * @param referrer Referrer of the download.
+      */
++    @CalledByNative
++    public static @Nullable @JniType("std::string") String createIntermediateUriForPublishForPath(
++            @JniType("std::string") String virtualPath,
++            @JniType("std::string") String fileName,
++            @JniType("std::string") String mimeType,
++            @JniType("std::string") String originalUrl,
++            @JniType("std::string") String referrer) {
++        if (sDownloadDelegate.isCustomTreePath(virtualPath)) {
++            Uri customUri =
++                    sDownloadDelegate.createIntermediateUriInCustomTree(
++                            virtualPath, sanitizeFileName(fileName), sanitizeMimeType(mimeType));
++            return customUri == null ? null : customUri.toString();
++        }
++        return createIntermediateUriForPublish(fileName, mimeType, originalUrl, referrer);
++    }
++
+     @CalledByNative
+     public static @Nullable @JniType("std::string") String createIntermediateUriForPublish(
+             @JniType("std::string") String fileName,
+@@ -115,8 +131,7 @@ public class DownloadCollectionBridge {
+     @CalledByNative
+     public static boolean shouldPublishDownload(@JniType("std::string") String filePath) {
+         if (filePath == null) return false;
+-        // Only need to publish downloads that are on primary storage.
+-        return !sDownloadDelegate.isDownloadOnSDCard(filePath);
++        return sDownloadDelegate.shouldPublishToCollection(filePath);
+     }
+ 
+     /**
+@@ -239,6 +254,16 @@ public class DownloadCollectionBridge {
+         return getDownloadUriForFileName(fileName) != null;
+     }
+ 
++    @CalledByNative
++    private static boolean fileNameExistsForPath(
++            @JniType("std::string") String targetPath,
++            @JniType("std::string") String fileName) {
++        if (sDownloadDelegate.isCustomTreePath(targetPath)) {
++            return sDownloadDelegate.fileNameExistsInCustomTree(targetPath, fileName);
++        }
++        return fileNameExists(fileName);
++    }
++
+     /**
+      * Renames a download Uri with a display name.
+      *
+diff --git a/components/download/internal/common/android/java/src/org/chromium/components/download/DownloadDelegate.java b/components/download/internal/common/android/java/src/org/chromium/components/download/DownloadDelegate.java
+index 5570bce0f5..77b38b71f6 100644
+--- a/components/download/internal/common/android/java/src/org/chromium/components/download/DownloadDelegate.java
++++ b/components/download/internal/common/android/java/src/org/chromium/components/download/DownloadDelegate.java
+@@ -46,4 +46,25 @@ public class DownloadDelegate {
+     public boolean isDownloadOnSDCard(String filePath) {
+         return false;
+     }
++
++    /** Returns whether the download should be published to MediaStore or a custom SAF tree. */
++    public boolean shouldPublishToCollection(String filePath) {
++        return !isDownloadOnSDCard(filePath);
++    }
++
++    /** Returns whether {@code filePath} targets the persisted custom SAF folder sentinel. */
++    public boolean isCustomTreePath(String filePath) {
++        return false;
++    }
++
++    /** Checks whether {@code fileName} already exists in the configured custom SAF folder. */
++    public boolean fileNameExistsInCustomTree(String filePath, String fileName) {
++        return false;
++    }
++
++    /** Creates a SAF document URI for {@code fileName} inside the configured custom SAF folder. */
++    public @Nullable Uri createIntermediateUriInCustomTree(
++            String filePath, String fileName, String mimeType) {
++        return null;
++    }
+ }
+diff --git a/components/download/internal/common/download_path_reservation_tracker.cc b/components/download/internal/common/download_path_reservation_tracker.cc
+index 9eb4150923..c495832c65 100644
+--- a/components/download/internal/common/download_path_reservation_tracker.cc
++++ b/components/download/internal/common/download_path_reservation_tracker.cc
+@@ -146,7 +146,7 @@ bool IsPathInUse(const base::FilePath& path) {
+   // If download collection is used, only file name needs to be
+   // unique.
+   if (DownloadCollectionBridge::ShouldPublishDownload(path))
+-    return DownloadCollectionBridge::FileNameExists(path.BaseName());
++    return DownloadCollectionBridge::FileNameExistsInDirectory(path);
+ #endif
+   return false;
+ }
+diff --git a/components/download/internal/common/download_utils.cc b/components/download/internal/common/download_utils.cc
+index dfdff53094..26579b6bdd 100644
+--- a/components/download/internal/common/download_utils.cc
++++ b/components/download/internal/common/download_utils.cc
+@@ -182,7 +182,8 @@ CreateIntermediateUriResult CreateIntermediateUri(
+       current_path.IsContentUri() && base::PathExists(current_path)
+           ? current_path
+           : DownloadCollectionBridge::CreateIntermediateUriForPublish(
+-                original_url, referrer_url, suggested_name, mime_type);
++                original_url, referrer_url, current_path, suggested_name,
++                mime_type);
+   base::FilePath file_name;
+   if (!content_path.empty()) {
+     file_name = GetDisplayName(content_path);

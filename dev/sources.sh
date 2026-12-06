@@ -62,6 +62,16 @@ fetch_source() {
         git init "$src"
     fi
     check_repository "$src"
+    if [[ -f $work/chromium-seed ]] && ! git -C "$src" show-ref --verify --quiet refs/seed/stable &&
+        ! git -C "$src" cat-file -e "$CHROMIUM_COMMIT^{commit}" 2>/dev/null; then
+        local seed_directory seed_commit
+        IFS=$'\t' read -r seed_directory seed_commit < "$work/chromium-seed"
+        if [[ $seed_commit =~ ^[a-f0-9]{40}$ && -d $seed_directory ]] &&
+            git -C "$seed_directory" cat-file -e "$seed_commit^{commit}" 2>/dev/null; then
+            git -C "$src" -c protocol.file.allow=always fetch --no-tags --depth=1 \
+                "$seed_directory" "$seed_commit:refs/seed/stable"
+        fi
+    fi
     if ! git -C "$src" cat-file -e "$CHROMIUM_COMMIT^{commit}" 2>/dev/null; then
         git -C "$src" -c http.version=HTTP/1.1 fetch --no-tags --depth=1 "$chromium_url" \
             "refs/tags/$CHROMIUM_VERSION:refs/tags/$CHROMIUM_VERSION"
@@ -304,8 +314,7 @@ apply_titanium() {
     )
 }
 
-apply_personal() {
-    local base=$1 digest previous_digest previous_head
+personal_digest() {
     local -a patches=("$root"/patches/yeongdu/*.patch)
     local -a icon_inputs=()
     local icon_file
@@ -314,12 +323,16 @@ apply_personal() {
             icon_inputs+=("$root/res/yeongdu/$icon_file")
         fi
     done
-    digest=$(
-        {
-            for patch in "${patches[@]}"; do sha256sum "$patch"; done
-            for icon_file in "${icon_inputs[@]}"; do sha256sum "$icon_file"; done
-        } | sha256sum | cut -d' ' -f1
-    )
+    {
+        for patch in "${patches[@]}"; do sha256sum "$patch"; done
+        for icon_file in "${icon_inputs[@]}"; do sha256sum "$icon_file"; done
+    } | sha256sum | cut -d' ' -f1
+}
+
+apply_personal() {
+    local base=$1 digest previous_digest previous_head
+    local -a patches=("$root"/patches/yeongdu/*.patch)
+    digest=$(personal_digest)
     previous_head=$base
     if [[ -f $state/personal ]]; then
         read -r previous_digest previous_head < "$state/personal"
@@ -385,3 +398,10 @@ prepare_sources() {
     sync_sources
     prepare_patches
 }
+
+recipe_digest() (
+    cd "$root" || exit
+    sha256sum .gclient build.sh common.sh patch.sh dev/versions.env \
+        extensions/{bundle.py,BUILD.gn,stage_bundled_extensions.inc} res/{icon.sh,icon.svg,drawable/themed_app_icon.xml} |
+        sha256sum | cut -d' ' -f1
+)

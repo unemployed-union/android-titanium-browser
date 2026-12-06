@@ -18,25 +18,17 @@ permissions:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'self-hosted' }}
     steps:
       - uses: actions/checkout@v5
         with:
           submodules: true
-      
-      - name: Update 
+
+      - name: Resolve the tag of the pinned Vanadium commit
         run: |
-          cd vanadium
-          git fetch --tags
-          git checkout $(git tag | sort -V | tail -n1)
-          cd ..
-          git add vanadium
-          git config --global user.name 'github-actions[bot]'
-          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
-          if ! git diff --staged --quiet; then
-            git commit -am "update"
-            git push
-          fi
+          git -C vanadium fetch --tags
+          git -C vanadium describe --tags --exact-match
 
       - name: Set ENV
         run: | 

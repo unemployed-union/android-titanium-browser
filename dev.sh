@@ -18,7 +18,8 @@ Usage: ./dev.sh COMMAND [OPTION]
   run        Build, sign and install in sequence [--device SERIAL].
   status     Show source, patch and latest build state.
   errors     Show bounded diagnostics from the latest build log.
-  update     Compare upstream and check patches [--local | --against WORKSPACE].
+  update     Check official Titanium updates [--check | --preview | --apply | --verify | --rollback].
+             Use update --help for options, or update --local for the existing patch check.
   test-privacy  Serve the local storage test [--device SERIAL | --no-adb].
   help       Show this help.
 
@@ -31,6 +32,15 @@ EOF
     test-privacy)
         shift
         exec python3 "$root/dev/privacy.py" "$@"
+        ;;
+    update)
+        case "${2:-}" in
+            --local|--against) exec bash "$root/dev/build.sh" "$@" ;;
+        esac
+        shift
+        unset TITANIUM_KEYSTORE TITANIUM_KEY_ALIAS TITANIUM_STORE_PASSWORD TITANIUM_KEY_PASSWORD
+        unset TITANIUM_STORE_PASS_FILE TITANIUM_KEY_PASS_FILE LOCAL_TEST_JKS STORE_TEST_JKS
+        exec python3 "$root/dev/update.py" "$@"
         ;;
     *)
         exec bash "$root/dev/build.sh" "$@"

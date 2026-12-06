@@ -21,7 +21,7 @@ Phase 0의 기준은 Titanium `b6a348897bff951d4990563c700856784b9f8e1e`다. 개
 
 배포 빌드는 `out/Default`에서 `chrome_public_apk`를 ARM32로 빌드한 뒤 같은 출력의 `target_cpu`를 `arm64`로 바꾸고 `chrome_public_apk`와 `chrome_public_bundle`을 빌드한다. SDK `apksigner`로 두 APK에 서명하고 `jarsigner`로 AAB에 서명해 `out/release`에 둔다. `common.sh`는 `LOCAL_TEST_JKS`를 `local.properties`, `STORE_TEST_JKS`를 JKS로 디코딩한다. 원본 서명 함수는 설정을 `source`하고 비밀번호를 프로세스 인수로 넘긴다. 개발 서명은 별도 명령에서 처리한다.
 
-원본 Actions는 수동 실행 또는 매월 1일과 17일 UTC 자정에 시작한다. 기본 runner는 `self-hosted`다. `Update` 단계가 Vanadium 태그를 버전 정렬해 맨 마지막을 체크아웃하고 gitlink를 커밋·푸시한다. APK/AAB의 이름에 타임스탬프를 붙이고 GitHub Release를 게시한 뒤 provenance attestation을 생성한다. Actions에서 개발 빌드를 실행할 때는 Ubuntu 호스트 패키지와 충분한 여유 공간을 갖춘 runner에서 고정된 fork 리비전을 체크아웃하고 `./dev.sh setup`, `./dev.sh sync`, `./dev.sh patch`, `./dev.sh build` 순으로 호출한다.
+원본 Actions는 수동 실행 또는 매월 1일과 17일 UTC 자정에 시작한다. 기본 runner는 `self-hosted`다. 배포는 main에 고정된 Vanadium gitlink를 사용한다. APK/AAB의 이름에 타임스탬프를 붙이고 GitHub Release를 게시한 뒤 provenance attestation을 생성한다. Actions에서 개발 빌드를 실행할 때는 Ubuntu 호스트 패키지와 충분한 여유 공간을 갖춘 runner에서 고정된 fork 리비전을 체크아웃하고 `./dev.sh setup`, `./dev.sh sync`, `./dev.sh patch`, `./dev.sh build` 순으로 호출한다.
 
 ### 패키지 ID와 내장 확장
 
@@ -137,11 +137,7 @@ Morphe의 PKCS12 내보내기 또는 호환 JKS에 개인키와 인증서가 있
 
 ## 업스트림 업데이트와 Phase 1 탐색
 
-`./dev.sh update`는 업스트림 main을 조회하고 현재 Titanium 기준에 개인 패치를 임시 Git 인덱스로 검사한다. 업스트림이 달라졌다면 새 리비전 검증이 필요하다는 상태를 반환한다. `update --local`은 네트워크 없이 현재 기준만 검사한다.
-
-새 후보는 별도 체크아웃과 워크스페이스에서 준비하고 `./dev.sh update --against /linux/path/candidate-workspace`로 검사한다. 이 명령은 후보에 기록된 Titanium 리비전을 현재 업스트림과 대조하고 개인 패치 충돌을 보고한다.
-
-Titanium 업스트림과 Vanadium gitlink를 검토하고 해당 태그에서 Chromium 버전을 도출한다. Chromium 태그의 커밋과 `DEPS`에 고정된 도구를 확인하여 `dev/versions.env`를 함께 변경한다. `build.sh`의 패치 제외 목록, `.gclient` 훅, GN 인수와 내장 확장 변경을 검토한다. 새 워크스페이스에서 `prepare`로 개인 스택을 재생해 충돌을 검출하고 원인별로 패치를 수정한다. ARM64 빌드와 기기 검증이 완료되면 새 기준을 채택한다.
+업스트림 감지, 후보 워크트리, 롤백 및 실기기 검증 절차는 [Titanium 업데이트 문서](UPDATE.md)에 있다. `./dev.sh update --local`은 현재 기준에 개인 패치만 다시 검사한다.
 
 | 분야 | Chromium `src/` 기준 경로 |
 | --- | --- |
@@ -491,3 +487,38 @@ Phase 5A와 함께 `./dev.sh run --device "$SERIAL"`로 설치한 뒤 시크릿 
 휴대폰 주소창 양 끝의 시크릿 아이콘과 새로고침 버튼은 같은 Chromium 액션 크기 및 수직 제약을 사용한다. 시크릿 벡터는 그려지는 경계에 맞춰 크기와 중심을 조정했다. 사이트 정보와 연결 경고는 기존 상태 아이콘에 남기고, 위험한 연결에서는 시크릿 아이콘을 숨긴다. 가운데 정렬 모드의 URL 측정과 선택 버튼 배치에는 양 끝 아이콘 영역을 반영한다.
 
 `./dev.sh run --device "$SERIAL"`로 증분 설치 후 느린 웹 탐색, 앱 시작·탭 복원, 일반·시크릿 전환, 주소 입력 종료 및 스크롤 후 복귀를 확인한다. 주소창 첫 표시에서 새로고침 또는 중지가 보이는지와 상태 변경 중 URL 너비가 유지되는지를 확인한다. 시크릿 탭에서 회전·테마·상단/하단 주소창을 바꾸고 양쪽 아이콘 중심, 긴 URL 및 사이트 정보 접근도 대조한다. 실제 프레임과 렌더링은 Galaxy 검증 대기다.
+
+### Phase 5A.2 키보드 위 사이트 주소 표시
+
+`0019-omnibox-mini-origin-incognito-icon.patch`는 Chromium이 같은 주소창을 키보드 위의 사이트 주소 표시에 재사용할 때 적용된다. 기존 `MiniOriginMode`가 활성화되면 새로고침·중지 버튼과 주소창 양 끝 배치에 쓰이는 시크릿 아이콘을 숨긴다. 시크릿 탭의 축소 표시에는 도메인 텍스트 앞에 기존 시크릿 벡터를 18dp 크기와 4dp 간격으로 배치한다. 벡터의 그려지는 영역이 위로 치우친 만큼 아래로 0.4dp 보정한다. 아이콘과 텍스트의 너비를 함께 측정하고 기존 도메인 가운데 정렬을 사용한다.
+
+`./dev.sh run --device "$SERIAL"`로 증분 설치 후 하단 주소창에서 일반·시크릿 탭의 웹페이지 입력란과 주소창을 각각 눌러 본다. 키보드 위 도메인 줄의 아이콘과 정렬을 비교하고, 로딩 중에도 이 줄에 중지 아이콘이 나타나지 않는지 확인한다. 키보드를 닫자마자 일반 주소창에 새로고침 또는 중지 아이콘이 돌아오는지 확인한다. 회전, 테마 변경 및 주소창 위치 변경 후에도 같은 동작을 확인한다.
+
+## Phase 5C 다운로드 실패 수정 및 사용자 지정 다운로드 위치
+
+개인 패치 `0001`~`0019`에는 다운로드 관련 변경이 없었으며, 내장 `titanium.crx`도 기본 비활성화(`DEFAULT_SETTINGS.enabled = false`) 상태였다. 원인은 Chromium `158.0.8127.107`·Vanadium·Titanium(`inline-pdf-v2`, 업스트림 이슈 #410) 조합의 저장·경로 처리 공백에 있다. 이번 작업 시점에 Galaxy 기기가 `adb`로 연결되지 않아(`adb devices -l` 비어 있음) 실기기 logcat 재현은 수행하지 못했고 코드 정적 분석으로 원인을 특정했다.
+
+- **`0020-download-mediastore-fix-and-privacy.patch`**: `ProcessInitializationHandler.handlePostNativeInitializationFollowingActivityInit()`에서 `DownloadCollectionBridge.setDownloadDelegate(new DownloadDelegateImpl())`를 즉시 등록해 첫 다운로드의 `DetermineLocalPath()` 전 누락을 방지했다. `DownloadCollectionBridge`는 비-HTTP(S) 출처·리퍼러(`blob:`, `data:` 등), 파라미터 포함/비표준 MIME, 빈·특수 문자 파일명을 정제하고 `MediaStoreUtils.createPending()` 실패 시 `application/octet-stream`으로 1회 폴백한다. `ChromeDownloadManagerDelegate`와 `components/download/internal/common/download_utils.cc`는 시크릿(`OffTheRecord`) 다운로드와 SavePackage에서 `MediaStore`로 전달하는 `original_url`/`referrer_url`을 빈 `GURL()`로 치환한다. `file_paths.xml`에 `<external-files-path name="app_downloads" path="Download/" />`와 `<external-files-path name="private_downloads" path="PrivateDownloads/" />`를 추가했고, `DownloadPrefs` 생성 시 다른 패키지의 `/Android/data/<old_pkg>/` 경로만 현재 앱 기본 경로로 안전 전환한다.
+- **`0021-download-saf-custom-location-engine.patch`**: `CustomDownloadLocationUtils.java`를 `//chrome/browser/download/android:file_provider_java`에 추가해 `ACTION_OPEN_DOCUMENT_TREE`의 지속 읽기/쓰기 권한(`takePersistableUriPermission`)과 `DocumentsContract` 기반 파일 생성·중복 확인을 처리한다. `DirectoryOption`에 `CUSTOM_SAF(3)`, `APP_PRIVATE(4)`, `SYSTEM_PICKER(5)`를 추가하고, `DownloadDirectoryProvider`가 공용 `Download`(센티넬 `PathUtils.getDownloadsDirectory()`), 사용자 지정 SAF 센티넬(`.saf_custom`), 명시적 앱 전용 폴더(`PrivateDownloads`), SD 카드를 함께 제공하도록 했다. `DownloadCollectionBridge`·`DownloadDelegate`·`DownloadPathReservationTracker`·`download_utils.cc`를 연결해 사용자 지정 SAF 폴더는 `DownloadDocumentUriBridge`의 `ParcelFileDescriptor` 직접 스트리밍을 사용하고, 앱 전용 폴더는 공용 `MediaStore` 게시 대상에서 제외한다(`ShouldPublishDownload = false`).
+- **`0022-download-location-settings-and-prompt-ui.patch`**: `DownloadSettings.shouldHideLocationPromptPref()`가 `inline-pdf-v2` 및 SD 카드 부재 환경에서도 `location_prompt_enabled`("다운로드 전에 각 파일의 저장 위치 확인")를 숨기지 않도록 수정했다. 설정 화면과 `DownloadDirectoryAdapter`에서 `Android/data/...` 원시 경로 대신 `내부 저장소/Download`, `사용자 지정 폴더`, `앱 전용 다운로드 폴더` 등 사람이 읽을 수 있는 레이블을 표시한다. `DownloadLocationDialogCoordinator`는 `updateWithDirectories(dirs)`로 비동기 스피너 레이스를 제거했고, 매번 확인 다이얼로그에서 `다른 위치에서 선택…`(`ACTION_CREATE_DOCUMENT`)과 만료된 SAF 권한 재인증 피커를 지원하며, `DownloadTargetDeterminer::RequestConfirmationDone()`이 `content://` URI 확정 직후 `STATE_RESERVE_VIRTUAL_PATH`로 되돌아가지 않도록 보완했다. `android_chrome_strings.grd` 및 `android_chrome_strings_ko.xtb`에 8개 UI 문자열을 추가했다.
+
+`WRITE_EXTERNAL_STORAGE`, `MANAGE_EXTERNAL_STORAGE`, `requestLegacyExternalStorage`, `exported="true"` 등 Scoped Storage 우회 권한/플래그는 추가하지 않았다. 또한 `dev/versions.env`, `args.gn`, `patch.sh`, `common.sh`, `build.sh`, `.gclient`, `extensions/`는 수정하지 않았다.
+
+### 검증 현황 (Phase 5C)
+
+- **검증 완료(정적·구성·리소스 생성)**:
+  - `./dev.sh update --local`: 22개 패치 전체 통과(Titanium `2efde655fdd50b23fee47e2dfb73ddac9f9a44e9`, exit 0)
+  - `./dev.sh patch` 연속 2회: 멱등 적용 통과(개인 스택 HEAD `473912312e1cc3f24bf90f6af1081a306647b9b2`, exit 0)
+  - `gn gen --root=.titanium-dev/src .titanium-dev/src/out/TitaniumDevARM64`: `100585` 타깃 생성 통과
+  - `gn check` (`//chrome/browser/download/android:file_provider_java`, `//chrome/browser/download/android:java`, `//components/download/internal/common:internal_java`, `//components/download/internal/common:internal`, `//chrome/browser/download:*`): 5개 타깃 모두 `Header dependency check OK`
+  - 단독 GRIT 생성(`tools/grit/grit.py`로 `ui_strings_grd` 생성): `ui_strings_grd.resources.zip` 내 `values/android_chrome_strings.xml` 및 `values-ko/android_chrome_strings.xml`에 신규 8개 문자열 키 포함 확인
+  - Java 미사용 import/신규 private 필드 스캔, 금지 권한 토큰 검사, 레시피 불변 파일 확인 통과
+- **미검증(사용자 빌드·실기기 테스트 필요)**: `autoninja` 전체 증분 컴파일(`chrome_public_apk`), 개인 키 서명, Galaxy 실기기에서의 MediaStore 공용 `Download` 저장/파일 앱 노출/리네임/재시도, SAF 사용자 지정 폴더 지속 권한 및 권한 철회 시 오류 안내(무음 폴백 금지), 매번 저장 위치 확인 + `ACTION_CREATE_DOCUMENT`, 앱 전용 폴더 `FileProvider` 열기, 시크릿 MediaStore URL 미노출 및 Phase 3C 회귀 여부
+
+### Galaxy 확인 절차
+
+1. `./dev.sh build`로 ARM64 증분 빌드를 실행한 뒤 `./dev.sh sign` 및 `./dev.sh install --device "$SERIAL"`(또는 `./dev.sh run --device "$SERIAL"`)로 업데이트 설치한다.
+2. **기본 다운로드(공용 `Download`)**: 일반 탭·시크릿 탭에서 일반 파일, 대용량 파일, 리다이렉트·blob 다운로드와 페이지 저장을 수행해 실패 없이 완료되고 Android 기본 `Files`/`내 파일 > Download`에 표시되는지, 시크릿 파일 메타데이터(`content://media/external/downloads`의 URI/Referrer 등)가 남지 않는지 확인한다.
+3. **설정 UI 및 사용자 지정 SAF 폴더**: `설정 > 다운로드`에서 `다운로드 위치`가 `내부 저장소/Download`로 표시되는지 확인하고, `사용자 지정 폴더`를 선택해 `ACTION_OPEN_DOCUMENT_TREE`로 임의 폴더 지정 → 앱 재시작 후 다운로드 저장 → Android 파일 관리자에서 폴더 권한 해제/이동 후 무음 폴백 없이 오류 안내가 뜨는지 확인한다.
+4. **앱 전용 폴더 및 매번 묻기**: `앱 전용 다운로드 폴더` 저장 및 다운로드 내역에서 열기(`FileProvider`)를 확인하고, `파일을 저장할 위치 확인` 스위치를 켠 뒤 `다른 위치에서 선택…`(`ACTION_CREATE_DOCUMENT`) 저장을 확인한다.
+5. **회귀 확인**: 기존 주소창, 하단 툴바, 혼합 모드 전환, `./dev.sh test-privacy --device "$SERIAL"` 저장소 격리 시험에 이상이 없는지 확인한다.
