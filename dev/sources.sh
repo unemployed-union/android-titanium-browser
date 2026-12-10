@@ -82,6 +82,13 @@ fetch_source() {
     fi
     if ! head_at "$src" >/dev/null 2>&1; then
         git -C "$src" switch --detach "$CHROMIUM_COMMIT"
+    elif ! git -C "$src" merge-base --is-ancestor "$CHROMIUM_COMMIT" HEAD 2>/dev/null &&
+        [[ ! -f $state/vanadium && ! -f $state/titanium && ! -f $state/personal ]]; then
+        git -C "$src" diff --cached --quiet --ignore-submodules=none ||
+            fail "Staged edits in $src. Save your changes before switching Chromium commits."
+        [[ -z $(git -C "$src" status --porcelain --untracked-files=no --ignore-submodules=all) ]] ||
+            fail "Tracked edits in $src. Save your changes before switching Chromium commits."
+        git -C "$src" switch --detach "$CHROMIUM_COMMIT"
     fi
     # Also set origin when adopting a checkout created with an explicit fetch URL.
     if ! git -C "$src" remote get-url origin >/dev/null 2>&1; then
@@ -108,6 +115,12 @@ prepare_depot_tools() {
             https://chromium.googlesource.com/chromium/tools/depot_tools.git "$DEPOT_TOOLS_COMMIT"
     fi
     if ! head_at "$depot" >/dev/null 2>&1; then
+        git -C "$depot" switch --detach "$DEPOT_TOOLS_COMMIT"
+    elif [[ $(head_at "$depot") != "$DEPOT_TOOLS_COMMIT" ]]; then
+        git -C "$depot" diff --cached --quiet --ignore-submodules=none ||
+            fail "Staged edits in $depot. Save your changes before switching depot_tools."
+        [[ -z $(git -C "$depot" status --porcelain --untracked-files=no --ignore-submodules=all) ]] ||
+            fail "Tracked edits in $depot. Save your changes before switching depot_tools."
         git -C "$depot" switch --detach "$DEPOT_TOOLS_COMMIT"
     fi
     check_head "$depot" "$DEPOT_TOOLS_COMMIT"
