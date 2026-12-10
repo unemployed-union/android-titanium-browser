@@ -1,6 +1,6 @@
-From 55820159143d23b33c6c614c9bcd26ab4f9873c8 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
-Date: Thu, 3 Dec 2026 21:54:49 +0900
+Date: Fri, 11 Dec 2026 00:47:18 +0900
 Subject: [PATCH] Optimize bottom bar height (48dp/56dp), vertical padding,
  touch targets, and live resize
 
@@ -15,7 +15,7 @@ Subject: [PATCH] Optimize bottom bar height (48dp/56dp), vertical padding,
  7 files changed, 50 insertions(+), 55 deletions(-)
 
 diff --git a/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml b/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml
-index f306573ac5..7e03946921 100644
+index 20b7856e23..b1a8d12685 100644
 --- a/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml
 +++ b/chrome/browser/ui/android/bottombar/java/res/values/dimens.xml
 @@ -9,7 +9,7 @@ found in the LICENSE file.
@@ -74,10 +74,10 @@ index 9c26371eb3..778c5b91c8 100644
          assert mTargetView != null : "Stub inflation failed.";
      }
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
-index 06703b8684..4afd465f2c 100644
+index 2c54112944..2d6bb95480 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
-@@ -178,6 +178,9 @@ public class BottomBarMediator
+@@ -168,6 +168,9 @@ public class BottomBarMediator
          }
  
          mThemeColorProvider.addTintObserver(this);
@@ -87,7 +87,7 @@ index 06703b8684..4afd465f2c 100644
          mModel.set(BottomBarProperties.COLOR_SCHEME, mThemeColorProvider.getBrandedColorScheme());
          mProfileSupplier.addSyncObserver(mProfileObserver);
          updateExtraActionVisibility();
-@@ -408,11 +411,6 @@ public class BottomBarMediator
+@@ -388,11 +391,6 @@ public class BottomBarMediator
                  mGlicKeyedService.removeAllowedChangedObserver(mAllowedChangedObserver);
                  mGlicKeyedService = null;
              }
@@ -99,7 +99,7 @@ index 06703b8684..4afd465f2c 100644
              mOriginalProfile = originalProfile;
          }
  
-@@ -439,16 +437,8 @@ public class BottomBarMediator
+@@ -419,16 +417,8 @@ public class BottomBarMediator
              mGlicKeyedService = null;
          }
  
@@ -118,7 +118,7 @@ index 06703b8684..4afd465f2c 100644
      }
  
      private void onGlicAllowedChanged() {
-@@ -471,7 +461,11 @@ public class BottomBarMediator
+@@ -451,7 +441,11 @@ public class BottomBarMediator
      @Override
      public void onSharedPreferenceChanged(
              SharedPreferences sharedPreferences, @Nullable String key) {
@@ -132,21 +132,21 @@ index 06703b8684..4afd465f2c 100644
              updateGlicVisibility(mOriginalProfile);
          }
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProperties.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProperties.java
-index 26756ec007..f927a5e875 100644
+index 43c7f55c31..34a9b45314 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProperties.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProperties.java
-@@ -33,6 +33,7 @@ public class BottomBarProperties {
+@@ -39,6 +39,7 @@ public class BottomBarProperties {
              new WritableBooleanPropertyKey();
-     public static final WritableBooleanPropertyKey IS_TOP_PADDING_REMOVED =
-             new WritableBooleanPropertyKey();
+     public static final WritableObjectPropertyKey<@Nullable OnLongClickListener>
+             ON_LONG_CLICK_LISTENER = new WritableObjectPropertyKey<>();
 +    public static final WritableIntPropertyKey HEIGHT_DP = new WritableIntPropertyKey();
  
      public static final PropertyKey[] ALL_KEYS =
              new PropertyKey[] {
-@@ -46,5 +47,6 @@ public class BottomBarProperties {
-                 IS_TAB_SWITCHER_BUTTON_VISIBLE,
+@@ -53,5 +54,6 @@ public class BottomBarProperties {
                  IS_APP_MENU_BUTTON_VISIBLE,
                  IS_TOP_PADDING_REMOVED,
+                 ON_LONG_CLICK_LISTENER,
 +                HEIGHT_DP,
              };
  }
@@ -192,10 +192,10 @@ index a2d4b734ee..8f4eebd229 100644
  
      /**
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
-index b60ca7310a..84a3df0892 100644
+index 6e28729268..633534013f 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
-@@ -132,33 +132,27 @@ public class BottomBarView extends LinearLayout {
+@@ -143,33 +143,27 @@ public class BottomBarView extends LinearLayout {
       * vertical layer insets keep the fixed-size background and ripples aligned with the padded
       * content box and the {@code boundsRespectPadding} IPH highlight.
       */
@@ -235,7 +235,7 @@ index b60ca7310a..84a3df0892 100644
          }
      }
  
-@@ -307,9 +301,7 @@ public class BottomBarView extends LinearLayout {
+@@ -318,9 +312,7 @@ public class BottomBarView extends LinearLayout {
              for (int i = 0; i < mOtherContainers.length; i++) {
                  mOtherContainers[i].setTargetBackground(mOtherRipples[i]);
              }
@@ -246,7 +246,7 @@ index b60ca7310a..84a3df0892 100644
          }
  
          ColorStateList tint = BottomBarUtils.getIconColorStateList(context, colorScheme);
-@@ -326,11 +318,8 @@ public class BottomBarView extends LinearLayout {
+@@ -337,11 +329,8 @@ public class BottomBarView extends LinearLayout {
              return;
          }
          mNewTabBackgroundVisible = visible;
@@ -261,13 +261,13 @@ index b60ca7310a..84a3df0892 100644
  
      public boolean isNewTabBackgroundVisible() {
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarViewBinder.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarViewBinder.java
-index c8b39e9cc5..5fc7845709 100644
+index eaf4d0ac24..0c2c1555f5 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarViewBinder.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarViewBinder.java
-@@ -47,6 +47,8 @@ public class BottomBarViewBinder {
-                     ActionId.APP_MENU, model.get(BottomBarProperties.IS_APP_MENU_BUTTON_VISIBLE));
-         } else if (BottomBarProperties.IS_TOP_PADDING_REMOVED == propertyKey) {
-             view.setTopPaddingRemoved(model.get(BottomBarProperties.IS_TOP_PADDING_REMOVED));
+@@ -54,6 +54,8 @@ public class BottomBarViewBinder {
+             // setOnLongClickListener(null) leaves the view long-clickable. Turn it off, so a bar
+             // without a listener is not long-clickable at all.
+             view.setLongClickable(listener != null);
 +        } else if (BottomBarProperties.HEIGHT_DP == propertyKey) {
 +            view.applyDynamicDimensions(view.getContext());
          }
@@ -275,3 +275,4 @@ index c8b39e9cc5..5fc7845709 100644
  }
 -- 
 2.56.1
+

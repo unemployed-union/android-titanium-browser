@@ -1,6 +1,6 @@
-From 86c1540b0d3e7a2d2e55d4254d8f26339f0e5d1e Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
-Date: Thu, 3 Dec 2026 21:54:48 +0900
+Date: Fri, 11 Dec 2026 00:46:49 +0900
 Subject: [PATCH] Enable independent Android bottom bar and hide duplicate
  omnibox back button
 
@@ -8,28 +8,28 @@ Subject: [PATCH] Enable independent Android bottom bar and hide duplicate
  .../flags/android/chrome_feature_list.cc      |   2 +-
  .../browser/flags/ChromeFeatureList.java      |   4 +-
  .../preferences/ChromePreferenceKeys.java     |   8 ++
- .../ui/bottombar/BottomBarConfigUtils.java    | 122 +++++++++++++++++-
+ .../ui/bottombar/BottomBarConfigUtils.java    | 121 +++++++++++++++++-
  .../toolbar/ToolbarVariationUtils.java        |   5 +-
- 5 files changed, 131 insertions(+), 10 deletions(-)
+ 5 files changed, 130 insertions(+), 10 deletions(-)
 
 diff --git a/chrome/browser/flags/android/chrome_feature_list.cc b/chrome/browser/flags/android/chrome_feature_list.cc
-index 608b9a66d7..4c1de52913 100644
+index edd40fc1e7..328d093d98 100644
 --- a/chrome/browser/flags/android/chrome_feature_list.cc
 +++ b/chrome/browser/flags/android/chrome_feature_list.cc
-@@ -683,7 +683,7 @@ BASE_FEATURE(kAndroidAutoProjected, base::FEATURE_DISABLED_BY_DEFAULT);
- BASE_FEATURE(kAndroidAutofillPrefObserver, base::FEATURE_DISABLED_BY_DEFAULT);
+@@ -724,7 +724,7 @@ BASE_FEATURE(kAndroidAutofillPrefObserver, base::FEATURE_DISABLED_BY_DEFAULT);
  BASE_FEATURE(kAndroidBeforeUnloadSupport, base::FEATURE_DISABLED_BY_DEFAULT);
  BASE_FEATURE(kAndroidBookmarkBarDragDrop, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidBookmarkBarUiController, base::FEATURE_DISABLED_BY_DEFAULT);
 -BASE_FEATURE(kAndroidBottomBar, base::FEATURE_DISABLED_BY_DEFAULT);
 +BASE_FEATURE(kAndroidBottomBar, base::FEATURE_ENABLED_BY_DEFAULT);
  BASE_FEATURE(kAndroidBricksNativePage, base::FEATURE_DISABLED_BY_DEFAULT);
  // When enabled, the "Close all tabs" action in the tab switcher (GTS/Hub) leaves
  // pinned tabs open, and the confirmation dialog offers an opt-in checkbox to close
 diff --git a/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java b/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
-index b792fd9db2..e32bdf20d7 100644
+index 7be82cd1f2..be002cc3b6 100644
 --- a/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
 +++ b/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
-@@ -964,7 +964,7 @@ public abstract class ChromeFeatureList {
+@@ -1031,7 +1031,7 @@ public abstract class ChromeFeatureList {
      public static final CachedFlag sAndroidAutoProjected =
              newCachedFlag(ANDROID_AUTO_PROJECTED, false);
      public static final CachedFlag sAndroidBottomBar =
@@ -38,9 +38,9 @@ index b792fd9db2..e32bdf20d7 100644
      public static final CachedFlag sAndroidDesktopWebUiHistory =
              newCachedFlag(
                      ANDROID_DESKTOP_WEB_UI_HISTORY,
-@@ -2030,7 +2030,7 @@ public abstract class ChromeFeatureList {
-     public static final BooleanCachedFeatureParam sAndroidBottomBarShowUpdateBadge =
-             newBooleanCachedFeatureParam(ANDROID_BOTTOM_BAR, "show_update_badge", true);
+@@ -2189,7 +2189,7 @@ public abstract class ChromeFeatureList {
+             newBooleanCachedFeatureParam(
+                     ANDROID_BOTTOM_BAR, "use_pinned_default_user_enabled", true);
      public static final IntCachedFeatureParam sAndroidBottomBarHeightDp =
 -            newIntCachedFeatureParam(ANDROID_BOTTOM_BAR, "bottom_bar_height_dp", 56);
 +            newIntCachedFeatureParam(ANDROID_BOTTOM_BAR, "bottom_bar_height_dp", 48);
@@ -48,10 +48,10 @@ index b792fd9db2..e32bdf20d7 100644
  
      public static final BooleanCachedFeatureParam sAndroidVerticalTabsBlockDrawOnColdStart =
 diff --git a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
-index 5e8888d3d2..1eab92c8fe 100644
+index 1864dddef3..85c2e5eb15 100644
 --- a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
 +++ b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
-@@ -141,6 +141,12 @@ public final class ChromePreferenceKeys {
+@@ -149,6 +149,12 @@ public final class ChromePreferenceKeys {
      public static final String BOTTOM_BAR_GLIC_BUTTON_ENABLED =
              "Chrome.BottomBar.GlicButtonEnabled";
  
@@ -64,8 +64,8 @@ index 5e8888d3d2..1eab92c8fe 100644
      /** Whether Chrome is set as the default browser. Default value is false. */
      public static final String CHROME_DEFAULT_BROWSER = "applink.chrome_default_browser";
  
-@@ -1192,6 +1198,8 @@ public final class ChromePreferenceKeys {
-                 BOOKMARKS_VISUALS_PREF,
+@@ -1211,6 +1217,8 @@ public final class ChromePreferenceKeys {
+                 BOTTOM_BAR_DEFAULT_PIN_STATE,
                  BOTTOM_BAR_ENABLED,
                  BOTTOM_BAR_GLIC_BUTTON_ENABLED,
 +                BOTTOM_BAR_HEIGHT_DP,
@@ -74,27 +74,28 @@ index 5e8888d3d2..1eab92c8fe 100644
                  CLIPBOARD_SHARED_URI_TIMESTAMP,
                  CLOUD_MANAGEMENT_CLIENT_ID,
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
-index 1039e59e0c..fc046e4759 100644
+index 790a575535..dc02ca2060 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
-@@ -5,8 +5,16 @@
+@@ -5,6 +5,7 @@
  package org.chromium.chrome.browser.ui.bottombar;
  
  import android.content.Context;
 +import android.text.TextUtils;
  
- import org.chromium.base.DeviceInfo;
-+
+ import androidx.annotation.IntDef;
+ 
+@@ -26,13 +27,46 @@ import org.chromium.ui.base.DeviceFormFactor;
+ 
+ import java.lang.annotation.Retention;
+ import java.lang.annotation.RetentionPolicy;
 +import java.util.ArrayList;
 +import java.util.Arrays;
 +import java.util.Collections;
 +import java.util.LinkedHashSet;
 +import java.util.List;
 +import java.util.Set;
- import org.chromium.build.annotations.NullMarked;
- import org.chromium.build.annotations.Nullable;
- import org.chromium.chrome.browser.flags.ChromeFeatureList;
-@@ -21,9 +29,36 @@ import org.chromium.ui.base.DeviceFormFactor;
+ 
  /** Utility class for determining the configuration of the bottom bar. */
  @NullMarked
  public class BottomBarConfigUtils {
@@ -131,9 +132,9 @@ index 1039e59e0c..fc046e4759 100644
 +                            BUTTON_TAB_SWITCHER,
 +                            BUTTON_APP_MENU));
  
-     private BottomBarConfigUtils() {}
- 
-@@ -119,9 +154,86 @@ public class BottomBarConfigUtils {
+     /**
+      * In-memory override holding the bottom bar state that was already used at startup when Feature
+@@ -352,9 +386,86 @@ public class BottomBarConfigUtils {
       * #MIN_BOTTOM_BAR_HEIGHT_DP}, {@link #MAX_BOTTOM_BAR_HEIGHT_DP}]).
       */
      public static int getBottomBarHeightDp() {
@@ -241,3 +242,4 @@ index 9a3b3295be..ef1189dbe4 100644
      /** Whether the app menu should be in the toolbar. */
 -- 
 2.56.1
+

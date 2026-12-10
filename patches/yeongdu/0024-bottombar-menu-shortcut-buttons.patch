@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: yeongdu <yeongdu@users.noreply.github.com>
-Date: Thu, 10 Dec 2026 22:12:29 +0900
+Date: Fri, 11 Dec 2026 00:59:44 +0900
 Subject: [PATCH] Add customizable App Menu shortcut buttons to bottom toolbar
 
 ---
@@ -68,7 +68,7 @@ index ce411dcf24..ac88abad9c 100644
                  return R.string.bottom_bar_customize_title;
          }
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
-index d909435b47..c388b18776 100644
+index cd46d8e12e..d303771c7e 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
 @@ -24,6 +24,7 @@ import android.transition.ChangeBounds;
@@ -89,7 +89,7 @@ index d909435b47..c388b18776 100644
  import androidx.annotation.VisibleForTesting;
  import androidx.appcompat.app.AppCompatActivity;
  import androidx.coordinatorlayout.widget.CoordinatorLayout;
-@@ -117,6 +120,7 @@ import org.chromium.chrome.browser.homepage.HomepageManager.HomepageStateListene
+@@ -116,6 +119,7 @@ import org.chromium.chrome.browser.homepage.HomepageManager.HomepageStateListene
  import org.chromium.chrome.browser.homepage.HomepagePolicyManager;
  import org.chromium.chrome.browser.hub.HubExitNavigationHelper;
  import org.chromium.chrome.browser.hub.HubManager;
@@ -97,15 +97,15 @@ index d909435b47..c388b18776 100644
  import org.chromium.chrome.browser.keyboard_accessory.ManualFillingComponent;
  import org.chromium.chrome.browser.keyboard_accessory.ManualFillingComponentSupplier;
  import org.chromium.chrome.browser.layouts.LayoutStateProvider;
-@@ -158,6 +162,7 @@ import org.chromium.chrome.browser.profiles.Profile;
- import org.chromium.chrome.browser.readaloud.ReadAloudController;
+@@ -159,6 +163,7 @@ import org.chromium.chrome.browser.readaloud.ReadAloudController;
+ import org.chromium.chrome.browser.reader_mode.ReaderModeTabUtils;
  import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
  import org.chromium.chrome.browser.share.ShareDelegate;
 +import org.chromium.chrome.browser.share.ShareUtils;
  import org.chromium.chrome.browser.share.send_tab_to_self.SendTabToSelfAndroidBridge;
  import org.chromium.chrome.browser.share.send_tab_to_self.SendTabToSelfCoordinator;
  import org.chromium.chrome.browser.share.send_tab_to_self.ShareEntryPoint;
-@@ -225,9 +230,11 @@ import org.chromium.chrome.browser.toolbar.top.TopToolbarCoordinator;
+@@ -229,9 +234,11 @@ import org.chromium.chrome.browser.toolbar.top.TopToolbarCoordinator;
  import org.chromium.chrome.browser.toolbar.top.ViewShiftingActionBarDelegate;
  import org.chromium.chrome.browser.toolbar.top.tab_strip.TabStripTransitionCoordinator;
  import org.chromium.chrome.browser.toolbar.top.tab_strip.TabStripTransitionCoordinator.TabStripTransitionDelegate;
@@ -117,7 +117,7 @@ index d909435b47..c388b18776 100644
  import org.chromium.chrome.browser.ui.actions.appmenu.MenuButtonState;
  import org.chromium.chrome.browser.ui.actions.glic.GlicActionCoordinator;
  import org.chromium.chrome.browser.ui.actions.tabswitcher.TabSwitcherActionProvider;
-@@ -259,6 +266,7 @@ import org.chromium.chrome.browser.util.BrowserUiUtils;
+@@ -262,6 +269,7 @@ import org.chromium.chrome.browser.util.BrowserUiUtils;
  import org.chromium.chrome.browser.util.BrowserUiUtils.ModuleTypeOnStartAndNtp;
  import org.chromium.chrome.browser.webapps.WebappRegistry;
  import org.chromium.components.browser_ui.accessibility.PageZoomManager;
@@ -125,7 +125,7 @@ index d909435b47..c388b18776 100644
  import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
  import org.chromium.components.browser_ui.bottomsheet.BottomSheetControllerProvider;
  import org.chromium.components.browser_ui.desktop_windowing.DesktopWindowStateManager;
-@@ -266,6 +274,7 @@ import org.chromium.components.browser_ui.device_lock.DeviceLockActivityLauncher
+@@ -269,6 +277,7 @@ import org.chromium.components.browser_ui.device_lock.DeviceLockActivityLauncher
  import org.chromium.components.browser_ui.device_lock.DeviceLockActivityLauncherSupplier;
  import org.chromium.components.browser_ui.styles.ChromeColors;
  import org.chromium.components.browser_ui.styles.IncognitoColors;
@@ -133,7 +133,7 @@ index d909435b47..c388b18776 100644
  import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
  import org.chromium.components.browser_ui.widget.gesture.BackPressHandler.BackPressResult;
  import org.chromium.components.browser_ui.widget.scrim.ScrimManager;
-@@ -467,6 +476,8 @@ public class ToolbarManager
+@@ -471,6 +480,8 @@ public class ToolbarManager
      private @Nullable PropertyModel mBottomBarForwardModel;
      private @Nullable Callback<View> mBottomBarBackCallback;
      private @Nullable Callback<View> mBottomBarForwardCallback;
@@ -142,7 +142,7 @@ index d909435b47..c388b18776 100644
      private @Nullable ExtensionsToolbarCoordinator mExtensionsToolbarCoordinator;
      private @Nullable ChromeAndroidTaskFeatureKey mExtensionsToolbarFeatureKey;
      private @Nullable Profile mExtensionsToolbarProfile;
-@@ -2823,6 +2834,7 @@ public class ToolbarManager
+@@ -2824,6 +2835,7 @@ public class ToolbarManager
                          };
              }
              updateBottomBarNavigationButtons();
@@ -150,7 +150,7 @@ index d909435b47..c388b18776 100644
  
              PropertyModel newTabModel = mActionRegistry.get(ActionId.NEW_TAB).get();
              assert newTabModel != null : "NEW_TAB action should be registered";
-@@ -3760,6 +3772,7 @@ public class ToolbarManager
+@@ -3759,6 +3771,7 @@ public class ToolbarManager
          boolean editingAllowed =
                  currentTab == null || bridge == null || bridge.isEditBookmarksEnabled();
          mToolbar.updateBookmarkButton(isBookmarked, editingAllowed);
@@ -158,7 +158,7 @@ index d909435b47..c388b18776 100644
      }
  
      private void updateReloadState(boolean tabCrashed) {
-@@ -3769,6 +3782,7 @@ public class ToolbarManager
+@@ -3768,6 +3781,7 @@ public class ToolbarManager
              isLoading = (currentTab != null && currentTab.isLoading()) || !mInitializedWithNative;
          }
          mMenuButtonCoordinator.updateReloadingState(isLoading);
@@ -166,7 +166,7 @@ index d909435b47..c388b18776 100644
      }
  
      /** Triggered when the selected tab has changed. */
-@@ -3827,6 +3841,7 @@ public class ToolbarManager
+@@ -3825,6 +3839,7 @@ public class ToolbarManager
      private void onTabOrModelChanged() {
          mToolbar.onTabOrModelChanged();
          updateBottomBarNavigationButtons();
@@ -174,7 +174,7 @@ index d909435b47..c388b18776 100644
          checkIfNtpLoaded();
      }
  
-@@ -4146,6 +4161,183 @@ public class ToolbarManager
+@@ -4144,6 +4159,183 @@ public class ToolbarManager
          }
      }
  
@@ -357,7 +357,7 @@ index d909435b47..c388b18776 100644
 +
      private void onBackForwardTransitionAnimationChange() {
          Tab tab = mActivityTabProvider.get();
-         final boolean nativeDrawsProgressBar =
+         var manager =
 diff --git a/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionId.java b/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionId.java
 index f0b85559c6..2003268642 100644
 --- a/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionId.java
@@ -525,7 +525,7 @@ index 778c5b91c8..7a1d944e27 100644
      }
  
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonManager.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonManager.java
-index 33a65e85fe..5920925564 100644
+index 33a65e85fe..c72a83e0f0 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonManager.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonManager.java
 @@ -66,7 +66,7 @@ public class BottomBarButtonManager implements Destroyable {
@@ -624,10 +624,10 @@ index 33a65e85fe..5920925564 100644
  
          mHasCenteredButton = balance == ButtonPosition.CENTER;
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
-index fc046e4759..5f74f5a5fe 100644
+index dc02ca2060..31c9581cf6 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
-@@ -40,16 +40,64 @@ public class BottomBarConfigUtils {
+@@ -48,16 +48,64 @@ public class BottomBarConfigUtils {
      public static final String BUTTON_TAB_SWITCHER = "tab_switcher";
      public static final String BUTTON_APP_MENU = "app_menu";
      public static final String BUTTON_NEW_TAB = "new_tab";
@@ -701,10 +701,10 @@ index fc046e4759..5f74f5a5fe 100644
      public static final List<String> DEFAULT_BUTTON_ORDER =
              Collections.unmodifiableList(
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
-index d5c5806979..00009752c3 100644
+index b2ca1c5fbf..9480a0efe3 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
-@@ -232,6 +232,19 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
+@@ -225,6 +225,19 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
                              /* initiallyVisible= */ true));
          }
  
@@ -725,10 +725,10 @@ index d5c5806979..00009752c3 100644
      }
  
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
-index f75048366b..55c0744fe1 100644
+index 35bba03c8b..540bd214d4 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
-@@ -56,6 +56,47 @@ public class BottomBarMediator
+@@ -48,6 +48,47 @@ public class BottomBarMediator
                  LayoutStateObserver,
                  SharedPreferences.OnSharedPreferenceChangeListener,
                  Destroyable {
@@ -776,7 +776,7 @@ index f75048366b..55c0744fe1 100644
      /** Delegate for compositor-level visibility changes. */
      public interface VisibilityDelegate {
          /**
-@@ -504,6 +545,9 @@ public class BottomBarMediator
+@@ -484,6 +525,9 @@ public class BottomBarMediator
              setButtonVisibility(
                      ActionId.APP_MENU, keys.contains(BottomBarConfigUtils.BUTTON_APP_MENU));
          }
@@ -786,7 +786,7 @@ index f75048366b..55c0744fe1 100644
      }
  
      private static @ActionId int toActionId(String buttonKey) {
-@@ -521,6 +565,11 @@ public class BottomBarMediator
+@@ -501,6 +545,11 @@ public class BottomBarMediator
              case BottomBarConfigUtils.BUTTON_NEW_TAB:
                  return ActionId.NEW_TAB;
              default:
@@ -799,7 +799,7 @@ index f75048366b..55c0744fe1 100644
          }
      }
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
-index 27e7b7ebd3..a231a017e5 100644
+index 33950f894b..bbf5350304 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
 @@ -14,9 +14,13 @@ import android.graphics.drawable.Drawable;
@@ -825,7 +825,7 @@ index 27e7b7ebd3..a231a017e5 100644
      private View mNewTabButton;
      private LayerDrawable mNewTabBackground;
      private RippleDrawable mNewTabRippleBackground;
-@@ -167,6 +173,9 @@ public class BottomBarView extends LinearLayout {
+@@ -178,6 +184,9 @@ public class BottomBarView extends LinearLayout {
          for (BottomBarButtonContainer container : mOtherContainers) {
              container.setTargetPaddings(hPad, 0, 0);
          }
@@ -835,7 +835,7 @@ index 27e7b7ebd3..a231a017e5 100644
      }
  
      private void updateDrawableLayerInsets() {
-@@ -177,6 +186,9 @@ public class BottomBarView extends LinearLayout {
+@@ -188,6 +197,9 @@ public class BottomBarView extends LinearLayout {
                  applyVerticalLayerInset(ripple);
              }
          }
@@ -845,7 +845,7 @@ index 27e7b7ebd3..a231a017e5 100644
      }
  
      private void applyVerticalLayerInset(LayerDrawable drawable) {
-@@ -228,6 +240,9 @@ public class BottomBarView extends LinearLayout {
+@@ -239,6 +251,9 @@ public class BottomBarView extends LinearLayout {
                  ripple.setColor(mCachedOtherRipplesColorStateList);
              }
          }
@@ -855,7 +855,7 @@ index 27e7b7ebd3..a231a017e5 100644
          mNewTabRippleNoBackground.setColor(mCachedOtherRipplesColorStateList);
      }
  
-@@ -254,6 +269,9 @@ public class BottomBarView extends LinearLayout {
+@@ -265,6 +280,9 @@ public class BottomBarView extends LinearLayout {
          mNewTabContainer.setColorScheme(mCachedIconTint, scheme);
          mTabSwitcherContainer.setColorScheme(mCachedIconTint, scheme);
          mAppMenuContainer.setColorScheme(mCachedIconTint, scheme);
@@ -865,7 +865,7 @@ index 27e7b7ebd3..a231a017e5 100644
      }
  
      /** Resets the view colors to its configured {@link BrandedColorScheme}. */
-@@ -311,11 +329,22 @@ public class BottomBarView extends LinearLayout {
+@@ -322,11 +340,22 @@ public class BottomBarView extends LinearLayout {
              for (int i = 0; i < mOtherContainers.length; i++) {
                  mOtherRipples[i] = BottomBarUtils.createHoverableRipple(context, colorScheme);
              }
@@ -888,7 +888,7 @@ index 27e7b7ebd3..a231a017e5 100644
              setNewTabButtonBackground(mNewTabRippleNoBackground);
          }
  
-@@ -328,6 +357,9 @@ public class BottomBarView extends LinearLayout {
+@@ -339,6 +368,9 @@ public class BottomBarView extends LinearLayout {
          mNewTabContainer.setColorScheme(tint, colorScheme);
          mTabSwitcherContainer.setColorScheme(tint, colorScheme);
          mAppMenuContainer.setColorScheme(tint, colorScheme);
@@ -898,7 +898,7 @@ index 27e7b7ebd3..a231a017e5 100644
      }
  
      public void setNewTabBackgroundVisible(boolean visible) {
-@@ -386,6 +418,9 @@ public class BottomBarView extends LinearLayout {
+@@ -397,6 +429,9 @@ public class BottomBarView extends LinearLayout {
          desired.add(mAppMenuContainer);
          desired.add(mNewTabContainer);
          desired.add(mExtraContainer);
@@ -908,7 +908,7 @@ index 27e7b7ebd3..a231a017e5 100644
  
          List<BottomBarButtonContainer> targetOrder = new ArrayList<>(desired);
          if (getChildCount() == targetOrder.size()) {
-@@ -417,6 +452,47 @@ public class BottomBarView extends LinearLayout {
+@@ -428,6 +463,47 @@ public class BottomBarView extends LinearLayout {
          }
      }
  
@@ -956,7 +956,7 @@ index 27e7b7ebd3..a231a017e5 100644
      @Nullable BottomBarButtonContainer getContainerForAction(@ActionId int actionId) {
          switch (actionId) {
              case ActionId.BACK_BUTTON:
-@@ -434,7 +510,7 @@ public class BottomBarView extends LinearLayout {
+@@ -445,7 +521,7 @@ public class BottomBarView extends LinearLayout {
              case ActionId.APP_MENU:
                  return mAppMenuContainer;
              default:
@@ -966,10 +966,10 @@ index 27e7b7ebd3..a231a017e5 100644
      }
  
 diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
-index afcfd54a3b..82d943539d 100644
+index dbf643282a..223cf6c2b8 100644
 --- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
 +++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
-@@ -2196,4 +2196,5 @@
+@@ -2231,4 +2231,5 @@
  <translation id="7685188267950273125">앱 전용 다운로드 폴더</translation>
  <translation id="3904896371629582367">앱 전용 저장소 내부에 저장</translation>
  <translation id="1177267558686997591">다른 위치에 저장…</translation>
@@ -977,10 +977,10 @@ index afcfd54a3b..82d943539d 100644
  </translationbundle>
 \ No newline at end of file
 diff --git a/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp b/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp
-index 80c490d08d..5ea95691d0 100644
+index 1d34ee6b55..ae0b59c9f9 100644
 --- a/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp
 +++ b/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp
-@@ -105,4 +105,7 @@
+@@ -226,4 +226,7 @@
    <message name="IDS_BOTTOM_BAR_BUTTON_NEW_TAB" desc="Label for New tab button in bottom toolbar settings">
      New tab
    </message>

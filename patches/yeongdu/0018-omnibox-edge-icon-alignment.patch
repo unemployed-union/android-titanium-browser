@@ -1,11 +1,8 @@
-From de628ca7ce91e3ba8fa09fc36e3ada6a64f24642 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
-Date: Fri, 4 Dec 2026 11:18:59 +0900
+Date: Fri, 11 Dec 2026 00:57:55 +0900
 Subject: [PATCH] Synchronize and align the phone omnibox edge controls
 
-Use the current page and actual input controls for inline reload
-visibility. Anchor the incognito glyph and reload button on matching
-edges without replacing the security status icon.
 ---
  .../omnibox/java/res/layout/location_bar.xml  | 22 +++++++++++++++++--
  .../java/res/layout/location_status.xml       |  2 +-
@@ -20,7 +17,7 @@ edges without replacing the security status icon.
  10 files changed, 62 insertions(+), 13 deletions(-)
 
 diff --git a/chrome/browser/ui/android/omnibox/java/res/layout/location_bar.xml b/chrome/browser/ui/android/omnibox/java/res/layout/location_bar.xml
-index 5986bf5..32dac9a 100644
+index 5986bf5470..32dac9accd 100644
 --- a/chrome/browser/ui/android/omnibox/java/res/layout/location_bar.xml
 +++ b/chrome/browser/ui/android/omnibox/java/res/layout/location_bar.xml
 @@ -12,6 +12,25 @@ small devices.
@@ -64,7 +61,7 @@ index 5986bf5..32dac9a 100644
          android:id="@+id/focus_thief"
          android:layout_width="1px"
 diff --git a/chrome/browser/ui/android/omnibox/java/res/layout/location_status.xml b/chrome/browser/ui/android/omnibox/java/res/layout/location_status.xml
-index 1045b79..3b08aa6 100644
+index 1045b792e7..3b08aa6283 100644
 --- a/chrome/browser/ui/android/omnibox/java/res/layout/location_status.xml
 +++ b/chrome/browser/ui/android/omnibox/java/res/layout/location_status.xml
 @@ -18,7 +18,7 @@ found in the LICENSE file.
@@ -77,7 +74,7 @@ index 1045b79..3b08aa6 100644
      <!--
      StatusView acts as a single focusable group. This improves accessibility
 diff --git a/chrome/browser/ui/android/omnibox/java/res/layout/omnibox_back_button.xml b/chrome/browser/ui/android/omnibox/java/res/layout/omnibox_back_button.xml
-index 9c9acd1..28fd625 100644
+index 9c9acd124b..28fd625ad1 100644
 --- a/chrome/browser/ui/android/omnibox/java/res/layout/omnibox_back_button.xml
 +++ b/chrome/browser/ui/android/omnibox/java/res/layout/omnibox_back_button.xml
 @@ -18,7 +18,7 @@ found in the LICENSE file.
@@ -90,7 +87,7 @@ index 9c9acd1..28fd625 100644
      app:layout_constraintTop_toTopOf="parent"
      app:layout_constraintBottom_toBottomOf="parent"
 diff --git a/chrome/browser/ui/android/omnibox/java/res/layout/url_action_container.xml b/chrome/browser/ui/android/omnibox/java/res/layout/url_action_container.xml
-index 5038ae9..9290689 100644
+index 5038ae95a3..9290689ee6 100644
 --- a/chrome/browser/ui/android/omnibox/java/res/layout/url_action_container.xml
 +++ b/chrome/browser/ui/android/omnibox/java/res/layout/url_action_container.xml
 @@ -103,7 +103,7 @@ found in the LICENSE file.
@@ -111,13 +108,13 @@ index 5038ae9..9290689 100644
  
  </merge>
 diff --git a/chrome/browser/ui/android/omnibox/java/res/values/dimens.xml b/chrome/browser/ui/android/omnibox/java/res/values/dimens.xml
-index 9e18bfa..ab4c3ab 100644
+index 94e0471886..f7c5fe97b6 100644
 --- a/chrome/browser/ui/android/omnibox/java/res/values/dimens.xml
 +++ b/chrome/browser/ui/android/omnibox/java/res/values/dimens.xml
-@@ -83,6 +83,11 @@ found in the LICENSE file.
-     <dimen name="fusebox_scrollable_carousel_tile_width">80dp</dimen>
+@@ -84,6 +84,11 @@ found in the LICENSE file.
      <dimen name="fusebox_url_bar_translation_y">4dp</dimen>
      <dimen name="fusebox_vertical_space_above_popup">32dp</dimen>
+     <dimen name="hub_search_tab_group_image_span_edge_size">12sp</dimen>
 +    <!-- The incognito vector paints 720 of 960 units, and reload paints 640.
 +         Scale the incognito asset to the same painted width as the 24dp reload icon. -->
 +    <dimen name="location_bar_edge_incognito_glyph_size">21.33dp</dimen>
@@ -127,7 +124,7 @@ index 9e18bfa..ab4c3ab 100644
      <dimen name="incognito_badge_lateral_padding_start">4dp</dimen>
      <dimen name="incognito_indicator_lateral_end_padding">12dp</dimen>
 diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarLayout.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarLayout.java
-index 33bd8b8..407d89c 100644
+index 5b18dff0de..73b5cadd9f 100644
 --- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarLayout.java
 +++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarLayout.java
 @@ -343,6 +343,13 @@ public class LocationBarLayout extends ConstraintLayout {
@@ -145,10 +142,10 @@ index 33bd8b8..407d89c 100644
      /* package */ void setNavigateButtonVisibility(boolean shouldShow) {
          mShowNavigateButton = shouldShow;
 diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
-index b0358ad..dfe6c16 100644
+index 15b225361c..49e2c8fd21 100644
 --- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
 +++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
-@@ -1201,9 +1201,8 @@ public class LocationBarMediator
+@@ -1197,9 +1197,8 @@ public class LocationBarMediator
          mReloadButtonVisibilityCallback.onResult(
                  mCurrentInput == null
                          && !mUrlHasFocus
@@ -159,7 +156,7 @@ index b0358ad..dfe6c16 100644
                          && UrlUtilities.isHttpOrHttps(tab.getUrl())
                          && !PageClassificationUtils.isHubOrTabSearch(
                                  mLocationBarDataProvider.getPageClassification(/* prefetch= */ false)));
-@@ -1213,11 +1212,11 @@ public class LocationBarMediator
+@@ -1209,11 +1208,11 @@ public class LocationBarMediator
      /* package */ void updateButtonVisibility() {
          updateDeleteButtonVisibility();
          updateBackButtonVisibility();
@@ -172,7 +169,7 @@ index b0358ad..dfe6c16 100644
          if (mIsTablet) {
              updateBookmarkButtonVisibility(/* notifyEmbedder= */ false);
              updateZoomButtonVisibility(/* notifyEmbedder= */ false);
-@@ -1277,6 +1276,7 @@ public class LocationBarMediator
+@@ -1273,6 +1272,7 @@ public class LocationBarMediator
  
          if (mWaitingForInitialUrl && !GURL.isEmptyOrInvalid(currentUrl)) {
              mWaitingForInitialUrl = false;
@@ -181,7 +178,7 @@ index b0358ad..dfe6c16 100644
          }
  
 diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarPhone.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarPhone.java
-index b3c15b9..b2d0e77 100644
+index b3c15b9392..b2d0e77d05 100644
 --- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarPhone.java
 +++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarPhone.java
 @@ -22,6 +22,7 @@ import org.chromium.build.annotations.NullMarked;
@@ -242,10 +239,10 @@ index b3c15b9..b2d0e77 100644
              buttonSpace = Math.max(buttonSpace, mCenteringSpacePx);
  
 diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusView.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusView.java
-index 79af5d9..c13afd7 100644
+index ad928af334..53018744c3 100644
 --- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusView.java
 +++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusView.java
-@@ -546,6 +546,11 @@ public class StatusView extends LinearLayout {
+@@ -544,6 +544,11 @@ public class StatusView extends LinearLayout {
          mVerboseStatusTextView.setMaxWidth(width);
      }
  
@@ -258,10 +255,10 @@ index 79af5d9..c13afd7 100644
       * @param incognitoBadgeVisible Whether or not the incognito badge is visible.
       */
 diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarCoordinator.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarCoordinator.java
-index db75281..3a33e3c 100644
+index 8c0c54f692..4c90b37d9a 100644
 --- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarCoordinator.java
 +++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarCoordinator.java
-@@ -341,6 +341,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
+@@ -351,6 +351,7 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
  
          ImageButton reloadButton = mControlContainer.findViewById(R.id.refresh_button);
          if (reloadButton != null) {
@@ -269,7 +266,7 @@ index db75281..3a33e3c 100644
              mReloadButtonCoordinator =
                      new ReloadButtonCoordinator(
                              reloadButton,
-@@ -352,7 +353,9 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
+@@ -362,7 +363,9 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
                                  tabController.stopOrReloadCurrentTab(ignoreCache);
                              },
                              tabSupplier,
