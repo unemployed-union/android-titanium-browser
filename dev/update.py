@@ -233,30 +233,76 @@ def clean_checkout(repository, status_args=()):
             f"Save staged, tracked and untracked work in {repository} first")
 
 
-def check_source(workspace, expected=None):
+def candidate_recovery_message(reason, checkout, workspace, ident, *, needs_sync=False):
+    lines = [reason]
+    if checkout is None or ident is None:
+        return "\n".join(lines)
+    seed = workspace / "chromium-seed"
+    if seed.is_file():
+        lines.append(f"Seed metadata is intact at {seed}; existing stable Chromium objects will be reused.")
+    lines.append("Recover and resume the candidate workspace without deleting existing caches:")
+    lines.append(f"  cd {checkout}")
+    if not (checkout / "vanadium/.git").exists():
+        lines.append("  git submodule update --init -- vanadium")
+        lines.append("  VANADIUM_TAG=$(sed -n 's/^VANADIUM_TAG=//p' dev/versions.env)")
+        lines.append('  git -C vanadium fetch --depth=1 origin "refs/tags/${VANADIUM_TAG}:refs/tags/${VANADIUM_TAG}"')
+    lines.append(f"  export TITANIUM_WORKSPACE={workspace}")
+    if needs_sync:
+        lines.append("  ./dev.sh sync")
+    lines.append("  ./dev.sh patch")
+    lines.append("  ./dev.sh build")
+    lines.append(f"  cd {ROOT} && ./dev.sh update --verify --candidate {ident}")
+    return "\n".join(lines)
+
+
+def check_source(workspace, expected=None, *, checkout=None, ident=None):
     src = workspace / "src"
-    if not (src / ".git").exists() and expected is None:
-        return
+    if not (src / ".git").exists():
+        if expected is None:
+            return
+        raise UpdateError(candidate_recovery_message(
+            f"Candidate Chromium checkout not found at {src} (sync has not been run yet).",
+            checkout, workspace, ident, needs_sync=True))
     state = workspace / "state"
     require(not (state / "pending").exists(), f"Recover the pending source stage in {state}")
     require(git("rev-parse", "--show-toplevel", cwd=src) == str(src),
             f"Expected a separate Chromium checkout at {src}")
     clean_checkout(src, ("--ignore-submodules=all",))
     if expected is not None:
-        require((state / "titanium-origin").read_text().strip() == expected["TITANIUM_COMMIT"],
+        origin_marker = state / "titanium-origin"
+        if not origin_marker.is_file():
+            raise UpdateError(candidate_recovery_message(
+                f"Candidate patch state is incomplete ({origin_marker} is missing).",
+                checkout, workspace, ident, needs_sync=False))
+        require(origin_marker.read_text().strip() == expected["TITANIUM_COMMIT"],
                 "Workspace does not match the Titanium pin")
         version_file = git("show", f"{expected['CHROMIUM_COMMIT']}:chrome/VERSION", cwd=src)
         version = ".".join(find(rf"^{key}=(\d+)$", version_file, key)
                            for key in ("MAJOR", "MINOR", "BUILD", "PATCH"))
         require(version == expected["CHROMIUM_VERSION"], "Chromium VERSION differs from the pin")
         git("merge-base", "--is-ancestor", expected["CHROMIUM_COMMIT"], "HEAD", cwd=src)
-        require(command("sha256sum", str(workspace / "inputs/titanium.crx")).split()[0]
+        crx_path = workspace / "inputs/titanium.crx"
+        if not crx_path.is_file():
+            raise UpdateError(candidate_recovery_message(
+                f"Candidate extension input is missing at {crx_path}.",
+                checkout, workspace, ident, needs_sync=True))
+        require(command("sha256sum", str(crx_path)).split()[0]
                 == expected["EXTENSION_SHA256"], "Candidate CRX differs from the pin")
-        require(git("rev-parse", "HEAD", cwd=workspace / "depot_tools")
+        depot_tools = workspace / "depot_tools"
+        if not (depot_tools / ".git").exists():
+            raise UpdateError(candidate_recovery_message(
+                f"Candidate depot_tools checkout is missing at {depot_tools}.",
+                checkout, workspace, ident, needs_sync=True))
+        require(git("rev-parse", "HEAD", cwd=depot_tools)
                 == expected["DEPOT_TOOLS_COMMIT"], "depot_tools differs from the pin")
     personal = state / "personal"
     marker = personal if personal.exists() else state / "titanium"
-    require(marker.is_file(), "Prepare and record the current Chromium source before updating")
+    if not marker.is_file():
+        if expected is not None:
+            raise UpdateError(candidate_recovery_message(
+                f"Candidate patch markers are missing in {state}.",
+                checkout, workspace, ident, needs_sync=False))
+        raise UpdateError("Prepare and record the current Chromium source before updating")
     fields = marker.read_text().split()
     require(git("rev-parse", "HEAD", cwd=src) == fields[int(personal.exists())],
             "Chromium contains commits outside the recorded patch stack")
@@ -267,8 +313,10 @@ def check_source(workspace, expected=None):
         require(git("rev-parse", "HEAD", cwd=repo) == (state / stage).read_text().split()[column],
                 f"Dependency {repo} differs from its recorded commit")
         clean_checkout(repo, ("--ignore-submodules=untracked",))
-    if expected:
-        require(personal.exists(), "Apply the candidate personal patches first")
+    if expected and not personal.exists():
+        raise UpdateError(candidate_recovery_message(
+            "Apply the candidate personal patches first.",
+            checkout, workspace, ident, needs_sync=False))
 
 
 def review_location(workspace, ident):
@@ -481,11 +529,14 @@ def use_candidate(args, workspace):
     require(submodule.split()[2] == expected["VANADIUM_COMMIT"], "Candidate Vanadium gitlink differs")
     if args.apk:
         require(args.apk.is_file() and args.previous_apk.is_file(), "Both APKs must exist")
-    require(candidate_workspace.is_dir(), f"Prepare {candidate_workspace} with sync and patch first")
+    if not candidate_workspace.is_dir():
+        raise UpdateError(candidate_recovery_message(
+            f"Candidate workspace directory not found at {candidate_workspace}.",
+            checkout, candidate_workspace, args.candidate, needs_sync=True))
     try:
         with (candidate_workspace / "build.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            check_source(candidate_workspace, expected)
+            check_source(candidate_workspace, expected, checkout=checkout, ident=args.candidate)
             print(command("bash", "./dev.sh", "update", "--local", "--applied", cwd=checkout,
                           env={**os.environ, "TITANIUM_WORKSPACE": str(candidate_workspace)}))
             check_xtb(candidate_workspace / "src", patch_paths(checkout))

@@ -53,6 +53,28 @@ export GIT_CACHE_PATH=/linux/path/gclient-git-cache
 
 안정 `out`은 그대로 보관한다. Chromium 버전 또는 작업 경로가 바뀌면 GN 그래프와 Siso 의존성 상태가 다른 소스 및 도구를 참조할 수 있어 새 후보에서 다시 생성한다. 기존 출력 경로를 후보에 연결하면 롤백 시 같은 산출물을 안전하게 쓸 수 없으므로 후보 안에서 증분 빌드한다. `./dev.sh rebuild`는 명시적인 클린 빌드가 필요할 때만 사용한다.
 
+## 빌드 실패 후 수정 및 재개 절차
+
+`--apply`는 후보 워크스페이스에 `chromium-seed`와 재사용 가능한 `inputs/`만 먼저 준비하며, `workspace/src`는 후보 체크아웃에서 `TITANIUM_WORKSPACE="$CANDIDATE_WORKSPACE" ./dev.sh sync`를 실행할 때 생성된다. 따라서 `--verify`를 실행하기 전에 후보 워크스페이스에서 `sync`와 `patch`가 완료되어 있어야 한다.
+
+업데이트 후보 빌드 도중 API 변경 등으로 개인 패치 컴파일 오류가 발생하면 안정 체크아웃(`.titanium-dev/src`)이 아니라 **후보 체크아웃과 후보 워크스페이스**에서 수정·재개한다.
+
+```bash
+# 1. 후보 체크아웃에서 개인 패치 수정 후 후보 브랜치에 커밋
+cd "$CANDIDATE_CHECKOUT"
+git add patches/yeongdu/...
+git commit -m "fix: update personal patches for new Chromium API"
+
+# 2. 후보 워크스페이스의 기존 sync/out 증분 캐시를 유지한 채 패치 재적용 및 빌드 재개
+export TITANIUM_WORKSPACE="$CANDIDATE_WORKSPACE"
+./dev.sh patch
+./dev.sh build
+./dev.sh sign
+```
+
+- `workspace/src`가 아직 생성되지 않은 상태에서 `./dev.sh update --verify --candidate "$ID"`를 실행하면 `dev/update.py`가 누락된 단계(`vanadium` 서브모듈, `sync`, `patch`)와 정확한 복구 명령어를 안내한다. 이때 `workspace/src`를 수동으로 만들거나 안정 `.titanium-dev/src`로 심볼릭 링크하지 않는다(`chromium-seed`를 통해 `./dev.sh sync`가 기존 안정 Chromium 오브젝트를 로컬로 가져온 뒤 새 버전 델타만 fetch한다).
+- 후보 빌드가 성공하면 원래 안정 체크아웃에서 아래 검증과 APK 비교를 실행한다.
+
 ## 검증과 승격
 
 원래 체크아웃에서 실행한다. 첫 명령은 개인 패치 전체를 후보 Titanium 기준에 재생하고, 같은 파일에 닿는 원본 변경과 개인 XTB의 중복 ID를 검사한다. 겹침이 보이면 해당 경로의 업스트림 보안 변경과 개인 패치의 의도를 각각 검토한다.
