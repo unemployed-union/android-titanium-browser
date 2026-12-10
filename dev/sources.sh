@@ -19,11 +19,17 @@ record() {
 }
 
 check_head() {
+    local dirty
     [[ $(head_at "$1") == "$2" ]] || fail "The checkout at $1 must be at $2."
-    git -C "$1" diff --cached --quiet --ignore-submodules=none ||
+    if ! git -C "$1" diff --cached --quiet --ignore-submodules=none; then
+        git -C "$1" diff --cached --name-status --ignore-submodules=none | head -n 20 >&2
         fail "Staged edits in $1. Save your changes before continuing."
-    [[ -z $(git -C "$1" status --porcelain --untracked-files=no --ignore-submodules=all) ]] ||
+    fi
+    dirty=$(git -C "$1" status --porcelain --untracked-files=no --ignore-submodules=all)
+    if [[ -n $dirty ]]; then
+        printf '%s\n' "$dirty" | head -n 20 >&2
         fail "Tracked edits in $1. Save your changes before continuing."
+    fi
 }
 
 check_repository() {

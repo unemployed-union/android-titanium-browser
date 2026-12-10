@@ -229,8 +229,15 @@ def write_state(path, info):
 
 
 def clean_checkout(repository, status_args=()):
-    require(not git("status", "--porcelain", *status_args, cwd=repository),
-            f"Save staged, tracked and untracked work in {repository} first")
+    dirty = git("status", "--porcelain", *status_args, cwd=repository)
+    if dirty:
+        lines = dirty.splitlines()
+        preview = "\n".join(f"  {line}" for line in lines[:10])
+        if len(lines) > 10:
+            preview += f"\n  ... ({len(lines) - 10} more)"
+        raise UpdateError(
+            f"Save staged, tracked and untracked work in {repository} first\n{preview}"
+        )
 
 
 def candidate_recovery_message(reason, checkout, workspace, ident, *, needs_sync=False):
@@ -267,7 +274,7 @@ def check_source(workspace, expected=None, *, checkout=None, ident=None):
     require(not (state / "pending").exists(), f"Recover the pending source stage in {state}")
     require(git("rev-parse", "--show-toplevel", cwd=src) == str(src),
             f"Expected a separate Chromium checkout at {src}")
-    clean_checkout(src, ("--ignore-submodules=all",))
+    clean_checkout(src, ("--untracked-files=no", "--ignore-submodules=all"))
     if expected is not None:
         origin_marker = state / "titanium-origin"
         if not origin_marker.is_file():
