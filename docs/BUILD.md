@@ -561,3 +561,17 @@ App Menu 주요 항목을 `설정 > 디자인 > 하단 툴바 맞춤설정`(`Bot
   - 단독 GRIT 생성(`ui_strings_grd__grit_grit`): `ui_strings_grd.resources.zip` 내 `values`/`values-ko`에 `bottom_bar_button_open_in_other_mode` 생성 확인 및 `android_chrome_strings_ko.xtb` 중복 ID 0건 확인(`total=2187`, `unique=2187`)
   - 수정 Java 파일 10개 미사용 import 스캔(0건) 및 레시피 불변 파일(`dev/versions.env`, `args.gn`, `patch.sh`, `common.sh`, `build.sh`, `.gclient`, `extensions/`) 무변경 확인
 - **미검증(사용자 빌드·실기기 테스트 필요)**: `autoninja` 전체 증분 컴파일(`chrome_public_apk`), APK 서명, Galaxy 실기기(`SM-S948N`, `R5KL60EA60Z`)에서의 UI 배치·아이콘/리플·각 메뉴 동작 및 일반/시크릿 모드 전환 시 활성화 상태 검증
+
+## Titanium v159.0.8154.58 후보 개인 패치 이식 (`bb64dfe8acd0-9374d141153c`)
+
+후보 체크아웃(`.titanium-dev/updates/bb64dfe8acd0-9374d141153c/checkout`, Titanium `bb64dfe8acd0`, Chromium `159.0.8154.58` / `dddaafb376ca`, Vanadium `159.0.8154.58.0` / `f776abbd70ba`)에서 `0001`~`0024` 개인 패치 스택 전체를 Titanium 159 기준(`5c1a89cca0`)으로 이식했다.
+
+- **이식·재생성이 필요했던 패치(16개)**:
+  - `0001`: Chromium 159 신규/변경 문자열을 보존하면서 `<message>` 본문(`Titanium` → `YeongduBrowser`) 및 `_ko.xtb` `<translation>` 본문(`Titanium` → `영두브라우저` + 조사 일치)을 재생성
+  - `0004`, `0005`, `0006`, `0007`: 159 신규 플래그(`kAndroidBookmarkBarUiController`, `BOTTOM_BAR_DEFAULT_PIN_STATE`), `BottomBarProperties`/`BottomBarViewBinder`의 `ON_LONG_CLICK_LISTENER`, `AppearanceSettingsFragment`의 `PREF_GLIC_BOTTOM_BAR_BUTTON_SWITCH` 및 `ToolbarManager.enableBottomControls` 문맥에 맞게 리베이스
+  - `0008`, `0010`, `0014`: `IncognitoUtils.shouldOpenIncognitoAsWindow()`의 `@CalledByNative`, 159에 업스트림 반영된 `ChromeAndroidTaskImpl.removeAllFeaturesForActivityAndProfile()`, `ChromeActivity.onDestroy()`의 `onActivityDestroyStarted()` 문맥에 맞게 리베이스
+  - `0011`, `0012`, `0017`: `android_chrome_strings.grd` 신규 문자열, Hub 스와이프/검색창 전환(`mSearchBoxTransitionOffset`, `mIgnoreSearchBoxClicks`) 문맥에 맞게 리베이스
+  - `0015`, `0016`, `0018`, `0019`, `0024`: `TopToolbarCoordinator`, `StatusCoordinator`(`mFuseboxPlusButtonIphController`), `dimens.xml`, `ToolbarManager`(`ReaderModeTabUtils`) 문맥에 맞게 리베이스 (`0024`의 `PropertyModel.@Nullable WritableBooleanPropertyKey` 5곳 및 `stopOrReloadCurrentTab(/* ignoreCache= */ false)` 유지)
+- **무충돌 통과 패치(8개)**: `0002`, `0003`, `0009`, `0013`, `0020`, `0021`, `0022`, `0023`
+- **검증 완료(후보 워크스페이스)**: `TITANIUM_WORKSPACE=$CAND_WORK ./dev.sh update --local`(24/24 통과), `./dev.sh patch` 연속 2회(개인 스택 HEAD `91e9a84e7732b38b7ac715ad0ac7b3695c3be403`, 멱등 통과), 19개 XML/GRD/GRDP/XTB 파싱·중복 XTB ID 0건, `gn gen`(`101414` 타깃), `gn check` 4개 타깃 `Header dependency check OK`, `ui_strings_grd__grit_grit` 단독 GRIT 생성(exit 0)
+- **미검증(사용자 실행 필요)**: 후보 브랜치 커밋, `chrome_public_apk` 전체 증분 빌드·서명, `./dev.sh update --verify --candidate bb64dfe8acd0-9374d141153c --apk ... --previous-apk ...`, Galaxy 실기기 회귀 검증(`main` 병합 미확정)

@@ -338,6 +338,46 @@ esac
 
 log=$(mktemp "$work/logs/$command_name-$(date +%Y%m%d-%H%M%S)-XXXXXX")
 printf 'Log: %s\n' "$log"
+verify_candidate_target() {
+    local plan_file
+    plan_file=$(dirname -- "$work")/plan.json
+    [[ -f $plan_file ]] || return 0
+    local expected_checkout
+    expected_checkout=$(realpath -m -- "$(dirname -- "$work")/checkout")
+    if [[ $root != "$expected_checkout" ]]; then
+        fail "Workspace $work belongs to candidate checkout $expected_checkout, not $root. Run cd \"$expected_checkout\" first."
+    fi
+    python3 - "$plan_file" "$TITANIUM_COMMIT" "$CHROMIUM_VERSION" "$CHROMIUM_COMMIT" \
+        "$VANADIUM_TAG" "$VANADIUM_COMMIT" "$DEPOT_TOOLS_COMMIT" <<'PY' || exit 1
+import json, sys
+plan = json.loads(open(sys.argv[1], encoding="utf-8").read())
+cand = plan.get("candidate", {})
+pairs = [
+    ("TITANIUM_COMMIT", sys.argv[2]),
+    ("CHROMIUM_VERSION", sys.argv[3]),
+    ("CHROMIUM_COMMIT", sys.argv[4]),
+    ("VANADIUM_TAG", sys.argv[5]),
+    ("VANADIUM_COMMIT", sys.argv[6]),
+    ("DEPOT_TOOLS_COMMIT", sys.argv[7]),
+]
+mismatches = [
+    f"{k}: dev/versions.env={actual!r} != plan.json={cand.get(k)!r}"
+    for k, actual in pairs
+    if cand.get(k) != actual
+]
+if mismatches:
+    print("Error: Candidate version pin mismatch:", file=sys.stderr)
+    for m in mismatches:
+        print(f"  {m}", file=sys.stderr)
+    sys.exit(1)
+print(
+    f"Verified candidate target: Chromium {cand['CHROMIUM_VERSION']} "
+    f"({cand['CHROMIUM_COMMIT'][:12]}), Vanadium {cand['VANADIUM_TAG']}, "
+    f"depot_tools {cand['DEPOT_TOOLS_COMMIT'][:12]}"
+)
+PY
+}
+
 run() {
     printf 'Titanium ARM64 development build (%s) at %s\n' "$command_name" "$work"
     case "$command_name" in
@@ -382,6 +422,7 @@ run() {
         return
     fi
 
+    verify_candidate_target
     if [[ ! -e $root/vanadium/.git ]]; then
         fail 'Initialize the pinned Vanadium submodule with git submodule update --init vanadium.'
     fi
