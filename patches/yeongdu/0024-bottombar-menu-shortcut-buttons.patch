@@ -1,0 +1,993 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: yeongdu <yeongdu@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 22:12:29 +0900
+Subject: [PATCH] Add customizable App Menu shortcut buttons to bottom toolbar
+
+---
+ .../settings/BottomBarSettingsFragment.java   |  38 ++++
+ .../browser/toolbar/ToolbarManager.java       | 192 ++++++++++++++++++
+ .../chrome/browser/ui/actions/ActionId.java   |  38 ++++
+ .../browser/ui/actions/ActionUtils.java       |  81 ++++++++
+ .../bottombar/BottomBarButtonContainer.java   |   2 +-
+ .../ui/bottombar/BottomBarButtonManager.java  |  30 ++-
+ .../ui/bottombar/BottomBarConfigUtils.java    |  64 +++++-
+ .../ui/bottombar/BottomBarCoordinator.java    |  13 ++
+ .../ui/bottombar/BottomBarMediator.java       |  49 +++++
+ .../browser/ui/bottombar/BottomBarView.java   |  78 ++++++-
+ .../android_chrome_strings_ko.xtb             |   1 +
+ .../strings/android_chrome_ext_strings.grdp   |   3 +
+ 12 files changed, 568 insertions(+), 21 deletions(-)
+
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/appearance/settings/BottomBarSettingsFragment.java b/chrome/android/java/src/org/chromium/chrome/browser/appearance/settings/BottomBarSettingsFragment.java
+index ce411dcf24..ac88abad9c 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/appearance/settings/BottomBarSettingsFragment.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/appearance/settings/BottomBarSettingsFragment.java
+@@ -268,6 +268,44 @@ public class BottomBarSettingsFragment extends ChromeBaseSettingsFragment
+                 return R.string.bottom_bar_button_menu;
+             case BottomBarConfigUtils.BUTTON_NEW_TAB:
+                 return R.string.bottom_bar_button_new_tab;
++            case BottomBarConfigUtils.BUTTON_NEW_INCOGNITO_TAB:
++                return R.string.menu_new_incognito_tab;
++            case BottomBarConfigUtils.BUTTON_OPEN_IN_OTHER_MODE:
++                return R.string.bottom_bar_button_open_in_other_mode;
++            case BottomBarConfigUtils.BUTTON_RELOAD:
++                return R.string.refresh;
++            case BottomBarConfigUtils.BUTTON_BOOKMARK_PAGE:
++                return R.string.menu_bookmark;
++            case BottomBarConfigUtils.BUTTON_BOOKMARKS:
++                return R.string.menu_bookmarks;
++            case BottomBarConfigUtils.BUTTON_HISTORY:
++                return R.string.menu_history;
++            case BottomBarConfigUtils.BUTTON_DOWNLOADS:
++                return R.string.menu_downloads;
++            case BottomBarConfigUtils.BUTTON_RECENT_TABS:
++                return R.string.menu_recent_tabs;
++            case BottomBarConfigUtils.BUTTON_EXTENSIONS:
++                return R.string.menu_extensions;
++            case BottomBarConfigUtils.BUTTON_SHARE:
++                return R.string.menu_share_page;
++            case BottomBarConfigUtils.BUTTON_FIND_IN_PAGE:
++                return R.string.menu_find_in_page;
++            case BottomBarConfigUtils.BUTTON_TRANSLATE:
++                return R.string.menu_translate;
++            case BottomBarConfigUtils.BUTTON_DESKTOP_SITE:
++                return R.string.menu_request_desktop_site;
++            case BottomBarConfigUtils.BUTTON_PAGE_ZOOM:
++                return R.string.page_zoom_menu_title;
++            case BottomBarConfigUtils.BUTTON_QUICK_DELETE:
++                return R.string.menu_quick_delete;
++            case BottomBarConfigUtils.BUTTON_INSTALL_APP:
++                return R.string.menu_install_webapp;
++            case BottomBarConfigUtils.BUTTON_AUTO_DARK:
++                return R.string.menu_auto_dark_web_contents;
++            case BottomBarConfigUtils.BUTTON_PRINT:
++                return R.string.menu_print;
++            case BottomBarConfigUtils.BUTTON_SETTINGS:
++                return R.string.menu_settings;
+             default:
+                 return R.string.bottom_bar_customize_title;
+         }
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+index d909435b47..c388b18776 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+@@ -24,6 +24,7 @@ import android.transition.ChangeBounds;
+ import android.transition.ChangeTransform;
+ import android.transition.Fade;
+ import android.transition.Transition;
++import android.util.SparseArray;
+ import android.view.Gravity;
+ import android.view.MotionEvent;
+ import android.view.View;
+@@ -35,7 +36,9 @@ import android.view.ViewGroup;
+ import android.view.ViewStub;
+ 
+ import androidx.activity.BackEventCompat;
++import androidx.annotation.DrawableRes;
+ import androidx.annotation.IdRes;
++import androidx.annotation.StringRes;
+ import androidx.annotation.VisibleForTesting;
+ import androidx.appcompat.app.AppCompatActivity;
+ import androidx.coordinatorlayout.widget.CoordinatorLayout;
+@@ -117,6 +120,7 @@ import org.chromium.chrome.browser.homepage.HomepageManager.HomepageStateListene
+ import org.chromium.chrome.browser.homepage.HomepagePolicyManager;
+ import org.chromium.chrome.browser.hub.HubExitNavigationHelper;
+ import org.chromium.chrome.browser.hub.HubManager;
++import org.chromium.chrome.browser.incognito.IncognitoUtils;
+ import org.chromium.chrome.browser.keyboard_accessory.ManualFillingComponent;
+ import org.chromium.chrome.browser.keyboard_accessory.ManualFillingComponentSupplier;
+ import org.chromium.chrome.browser.layouts.LayoutStateProvider;
+@@ -158,6 +162,7 @@ import org.chromium.chrome.browser.profiles.Profile;
+ import org.chromium.chrome.browser.readaloud.ReadAloudController;
+ import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
+ import org.chromium.chrome.browser.share.ShareDelegate;
++import org.chromium.chrome.browser.share.ShareUtils;
+ import org.chromium.chrome.browser.share.send_tab_to_self.SendTabToSelfAndroidBridge;
+ import org.chromium.chrome.browser.share.send_tab_to_self.SendTabToSelfCoordinator;
+ import org.chromium.chrome.browser.share.send_tab_to_self.ShareEntryPoint;
+@@ -225,9 +230,11 @@ import org.chromium.chrome.browser.toolbar.top.TopToolbarCoordinator;
+ import org.chromium.chrome.browser.toolbar.top.ViewShiftingActionBarDelegate;
+ import org.chromium.chrome.browser.toolbar.top.tab_strip.TabStripTransitionCoordinator;
+ import org.chromium.chrome.browser.toolbar.top.tab_strip.TabStripTransitionCoordinator.TabStripTransitionDelegate;
++import org.chromium.chrome.browser.translate.TranslateUtils;
+ import org.chromium.chrome.browser.ui.actions.ActionId;
+ import org.chromium.chrome.browser.ui.actions.ActionProperties;
+ import org.chromium.chrome.browser.ui.actions.ActionRegistry;
++import org.chromium.chrome.browser.ui.actions.ResourceTextResolver;
+ import org.chromium.chrome.browser.ui.actions.appmenu.MenuButtonState;
+ import org.chromium.chrome.browser.ui.actions.glic.GlicActionCoordinator;
+ import org.chromium.chrome.browser.ui.actions.tabswitcher.TabSwitcherActionProvider;
+@@ -259,6 +266,7 @@ import org.chromium.chrome.browser.util.BrowserUiUtils;
+ import org.chromium.chrome.browser.util.BrowserUiUtils.ModuleTypeOnStartAndNtp;
+ import org.chromium.chrome.browser.webapps.WebappRegistry;
+ import org.chromium.components.browser_ui.accessibility.PageZoomManager;
++import org.chromium.components.browser_ui.accessibility.PageZoomUtils;
+ import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
+ import org.chromium.components.browser_ui.bottomsheet.BottomSheetControllerProvider;
+ import org.chromium.components.browser_ui.desktop_windowing.DesktopWindowStateManager;
+@@ -266,6 +274,7 @@ import org.chromium.components.browser_ui.device_lock.DeviceLockActivityLauncher
+ import org.chromium.components.browser_ui.device_lock.DeviceLockActivityLauncherSupplier;
+ import org.chromium.components.browser_ui.styles.ChromeColors;
+ import org.chromium.components.browser_ui.styles.IncognitoColors;
++import org.chromium.components.browser_ui.widget.MenuOrKeyboardActionController;
+ import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
+ import org.chromium.components.browser_ui.widget.gesture.BackPressHandler.BackPressResult;
+ import org.chromium.components.browser_ui.widget.scrim.ScrimManager;
+@@ -467,6 +476,8 @@ public class ToolbarManager
+     private @Nullable PropertyModel mBottomBarForwardModel;
+     private @Nullable Callback<View> mBottomBarBackCallback;
+     private @Nullable Callback<View> mBottomBarForwardCallback;
++    private final SparseArray<PropertyModel> mBottomBarMenuModels = new SparseArray<>();
++    private final SparseArray<Callback<View>> mBottomBarMenuCallbacks = new SparseArray<>();
+     private @Nullable ExtensionsToolbarCoordinator mExtensionsToolbarCoordinator;
+     private @Nullable ChromeAndroidTaskFeatureKey mExtensionsToolbarFeatureKey;
+     private @Nullable Profile mExtensionsToolbarProfile;
+@@ -2823,6 +2834,7 @@ public class ToolbarManager
+                         };
+             }
+             updateBottomBarNavigationButtons();
++            initBottomBarMenuShortcutActions();
+ 
+             PropertyModel newTabModel = mActionRegistry.get(ActionId.NEW_TAB).get();
+             assert newTabModel != null : "NEW_TAB action should be registered";
+@@ -3760,6 +3772,7 @@ public class ToolbarManager
+         boolean editingAllowed =
+                 currentTab == null || bridge == null || bridge.isEditBookmarksEnabled();
+         mToolbar.updateBookmarkButton(isBookmarked, editingAllowed);
++        updateBottomBarMenuShortcutButtons();
+     }
+ 
+     private void updateReloadState(boolean tabCrashed) {
+@@ -3769,6 +3782,7 @@ public class ToolbarManager
+             isLoading = (currentTab != null && currentTab.isLoading()) || !mInitializedWithNative;
+         }
+         mMenuButtonCoordinator.updateReloadingState(isLoading);
++        updateBottomBarMenuShortcutButtons();
+     }
+ 
+     /** Triggered when the selected tab has changed. */
+@@ -3827,6 +3841,7 @@ public class ToolbarManager
+     private void onTabOrModelChanged() {
+         mToolbar.onTabOrModelChanged();
+         updateBottomBarNavigationButtons();
++        updateBottomBarMenuShortcutButtons();
+         checkIfNtpLoaded();
+     }
+ 
+@@ -4146,6 +4161,183 @@ public class ToolbarManager
+         }
+     }
+ 
++    private static final class MenuShortcutSpec {
++        final @ActionId int actionId;
++        final @IdRes int menuId;
++
++        MenuShortcutSpec(@ActionId int actionId, @IdRes int menuId) {
++            this.actionId = actionId;
++            this.menuId = menuId;
++        }
++    }
++
++    private static final MenuShortcutSpec[] BOTTOM_BAR_MENU_ACTION_IDS = {
++        new MenuShortcutSpec(ActionId.NEW_INCOGNITO_TAB, R.id.new_incognito_tab_menu_id),
++        new MenuShortcutSpec(ActionId.OPEN_IN_OTHER_MODE, R.id.open_in_other_mode_menu_id),
++        new MenuShortcutSpec(ActionId.BOOKMARK_PAGE, R.id.bookmark_this_page_id),
++        new MenuShortcutSpec(ActionId.BOOKMARKS_MANAGER, R.id.all_bookmarks_menu_id),
++        new MenuShortcutSpec(ActionId.HISTORY_MANAGER, R.id.open_history_menu_id),
++        new MenuShortcutSpec(ActionId.DOWNLOADS_MANAGER, R.id.downloads_menu_id),
++        new MenuShortcutSpec(ActionId.RECENT_TABS, R.id.recent_tabs_menu_id),
++        new MenuShortcutSpec(ActionId.SHARE_PAGE, R.id.share_menu_id),
++        new MenuShortcutSpec(ActionId.FIND_IN_PAGE, R.id.find_in_page_id),
++        new MenuShortcutSpec(ActionId.TRANSLATE_PAGE, R.id.translate_id),
++        new MenuShortcutSpec(ActionId.DESKTOP_SITE, R.id.request_desktop_site_id),
++        new MenuShortcutSpec(ActionId.PAGE_ZOOM, R.id.page_zoom_id),
++        new MenuShortcutSpec(ActionId.QUICK_DELETE, R.id.quick_delete_menu_id),
++        new MenuShortcutSpec(ActionId.INSTALL_APP, R.id.universal_install),
++        new MenuShortcutSpec(ActionId.AUTO_DARK, R.id.auto_dark_web_contents_id),
++        new MenuShortcutSpec(ActionId.PRINT_PAGE, R.id.print_id),
++        new MenuShortcutSpec(ActionId.SETTINGS, R.id.preferences_id),
++    };
++
++    private void initBottomBarMenuShortcutActions() {
++        if (mActionRegistry == null) return;
++
++        for (MenuShortcutSpec spec : BOTTOM_BAR_MENU_ACTION_IDS) {
++            registerBottomBarMenuCallback(
++                    spec.actionId, v -> dispatchBottomBarMenuAction(spec.menuId));
++        }
++
++        registerBottomBarMenuCallback(
++                ActionId.RELOAD_PAGE,
++                v -> {
++                    endFuseboxInput();
++                    mToolbarTabController.stopOrReloadCurrentTab();
++                    updateBottomBarMenuShortcutButtons();
++                });
++
++        registerBottomBarMenuCallback(
++                ActionId.EXTENSIONS,
++                v ->
++                        dispatchBottomBarMenuAction(
++                                mExtensionsToolbarCoordinator != null
++                                        ? R.id.extensions_menu_menu_id
++                                        : R.id.manage_extensions_menu_id));
++
++        updateBottomBarMenuShortcutButtons();
++    }
++
++    private void registerBottomBarMenuCallback(@ActionId int actionId, Callback<View> callback) {
++        if (mActionRegistry == null) return;
++        PropertyModel model = mActionRegistry.get(actionId).get();
++        if (model == null) return;
++        mBottomBarMenuModels.put(actionId, model);
++        mBottomBarMenuCallbacks.put(actionId, callback);
++    }
++
++    private void dispatchBottomBarMenuAction(@IdRes int menuId) {
++        if (mActivity instanceof MenuOrKeyboardActionController controller) {
++            endFuseboxInput();
++            controller.onMenuOrKeyboardAction(menuId, /* fromMenu= */ true);
++        }
++    }
++
++    private void updateBottomBarMenuShortcutButtons() {
++        if (mBottomBarMenuModels.size() == 0) return;
++
++        Tab currentTab = mLocationBarModel.getTab();
++        Profile profile = null;
++        if (currentTab != null) {
++            profile = currentTab.getProfile();
++        } else if (mTabModelSelector != null) {
++            profile = mTabModelSelector.getCurrentModel().getProfile();
++        }
++
++        boolean isIncognito =
++                profile != null
++                        ? profile.isOffTheRecord()
++                        : mLocationBarModel.isIncognitoBranded();
++        boolean incognitoAllowed =
++                profile != null && IncognitoUtils.isIncognitoModeEnabled(profile);
++        boolean isWebPage =
++                currentTab != null
++                        && !currentTab.isNativePage()
++                        && currentTab.getWebContents() != null;
++
++        boolean canOpenInOtherMode =
++                currentTab != null
++                        && UrlUtilities.isHttpOrHttps(currentTab.getUrl())
++                        && currentTab.getUrl().getUsername().isEmpty()
++                        && currentTab.getUrl().getPassword().isEmpty()
++                        && (isIncognito || incognitoAllowed);
++        updateBottomBarShortcutPresentation(
++                ActionId.OPEN_IN_OTHER_MODE,
++                isIncognito ? R.drawable.ic_open_in_browser : R.drawable.ic_incognito,
++                isIncognito
++                        ? R.string.menu_open_page_in_regular
++                        : R.string.menu_open_page_in_incognito);
++        setBottomBarMenuShortcutEnabled(ActionId.OPEN_IN_OTHER_MODE, canOpenInOtherMode);
++
++        boolean isLoading =
++                currentTab != null && !SadTab.isShowing(currentTab) && currentTab.isLoading();
++        updateBottomBarShortcutPresentation(
++                ActionId.RELOAD_PAGE,
++                isLoading ? R.drawable.btn_close : R.drawable.ic_refresh_24dp,
++                isLoading
++                        ? R.string.accessibility_btn_stop_loading
++                        : R.string.accessibility_btn_refresh);
++        setBottomBarMenuShortcutEnabled(ActionId.RELOAD_PAGE, currentTab != null);
++
++        BookmarkModel bookmarkBridge =
++                mBookmarkModelSupplier != null ? mBookmarkModelSupplier.get() : null;
++        boolean isBookmarked =
++                currentTab != null
++                        && bookmarkBridge != null
++                        && bookmarkBridge.hasBookmarkIdForTab(currentTab);
++        boolean bookmarkAllowed =
++                currentTab != null
++                        && bookmarkBridge != null
++                        && bookmarkBridge.isEditBookmarksEnabled();
++        updateBottomBarShortcutPresentation(
++                ActionId.BOOKMARK_PAGE,
++                isBookmarked ? R.drawable.ic_star_filled_24dp : R.drawable.ic_star_24dp,
++                R.string.menu_bookmark);
++        setBottomBarMenuShortcutEnabled(ActionId.BOOKMARK_PAGE, bookmarkAllowed);
++
++        setBottomBarMenuShortcutEnabled(ActionId.NEW_INCOGNITO_TAB, incognitoAllowed);
++        setBottomBarMenuShortcutEnabled(ActionId.BOOKMARKS_MANAGER, mInitializedWithNative);
++        setBottomBarMenuShortcutEnabled(ActionId.HISTORY_MANAGER, mInitializedWithNative);
++        setBottomBarMenuShortcutEnabled(ActionId.DOWNLOADS_MANAGER, mInitializedWithNative);
++        setBottomBarMenuShortcutEnabled(
++                ActionId.RECENT_TABS, mInitializedWithNative && !isIncognito);
++        setBottomBarMenuShortcutEnabled(ActionId.EXTENSIONS, mInitializedWithNative);
++        setBottomBarMenuShortcutEnabled(
++                ActionId.SHARE_PAGE,
++                currentTab != null && ShareUtils.shouldEnableShare(currentTab));
++        setBottomBarMenuShortcutEnabled(ActionId.FIND_IN_PAGE, isWebPage);
++        setBottomBarMenuShortcutEnabled(
++                ActionId.TRANSLATE_PAGE,
++                currentTab != null && TranslateUtils.canTranslateCurrentTab(currentTab, true));
++        setBottomBarMenuShortcutEnabled(ActionId.DESKTOP_SITE, isWebPage);
++        setBottomBarMenuShortcutEnabled(
++                ActionId.PAGE_ZOOM,
++                isWebPage && PageZoomUtils.shouldShowZoomMenuItem(mActivity));
++        setBottomBarMenuShortcutEnabled(
++                ActionId.QUICK_DELETE, mInitializedWithNative && !isIncognito);
++        setBottomBarMenuShortcutEnabled(ActionId.INSTALL_APP, isWebPage);
++        setBottomBarMenuShortcutEnabled(ActionId.AUTO_DARK, isWebPage);
++        setBottomBarMenuShortcutEnabled(ActionId.PRINT_PAGE, isWebPage);
++        setBottomBarMenuShortcutEnabled(ActionId.SETTINGS, mInitializedWithNative);
++    }
++
++    private void updateBottomBarShortcutPresentation(
++            @ActionId int actionId, @DrawableRes int iconResId, @StringRes int textResId) {
++        PropertyModel model = mBottomBarMenuModels.get(actionId);
++        if (model == null) return;
++        model.set(ActionProperties.ICON_ID, iconResId);
++        ResourceTextResolver textResolver = new ResourceTextResolver(textResId);
++        model.set(ActionProperties.CONTENT_DESCRIPTION_RESOLVER, textResolver);
++        model.set(ActionProperties.TOOLTIP_TEXT_RESOLVER, textResolver);
++    }
++
++    private void setBottomBarMenuShortcutEnabled(@ActionId int actionId, boolean enabled) {
++        PropertyModel model = mBottomBarMenuModels.get(actionId);
++        if (model == null) return;
++        Callback<View> callback = enabled ? mBottomBarMenuCallbacks.get(actionId) : null;
++        model.set(ActionProperties.ON_PRESS_CALLBACK, callback);
++    }
++
+     private void onBackForwardTransitionAnimationChange() {
+         Tab tab = mActivityTabProvider.get();
+         final boolean nativeDrawsProgressBar =
+diff --git a/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionId.java b/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionId.java
+index f0b85559c6..2003268642 100644
+--- a/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionId.java
++++ b/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionId.java
+@@ -23,6 +23,25 @@ import java.lang.annotation.Target;
+     ActionId.NEW_TAB,
+     ActionId.GLIC,
+     ActionId.FORWARD_BUTTON,
++    ActionId.NEW_INCOGNITO_TAB,
++    ActionId.OPEN_IN_OTHER_MODE,
++    ActionId.RELOAD_PAGE,
++    ActionId.BOOKMARK_PAGE,
++    ActionId.BOOKMARKS_MANAGER,
++    ActionId.HISTORY_MANAGER,
++    ActionId.DOWNLOADS_MANAGER,
++    ActionId.RECENT_TABS,
++    ActionId.EXTENSIONS,
++    ActionId.SHARE_PAGE,
++    ActionId.FIND_IN_PAGE,
++    ActionId.TRANSLATE_PAGE,
++    ActionId.DESKTOP_SITE,
++    ActionId.PAGE_ZOOM,
++    ActionId.QUICK_DELETE,
++    ActionId.INSTALL_APP,
++    ActionId.AUTO_DARK,
++    ActionId.PRINT_PAGE,
++    ActionId.SETTINGS,
+ })
+ @Retention(RetentionPolicy.SOURCE)
+ @Target(ElementType.TYPE_USE)
+@@ -36,4 +55,23 @@ public @interface ActionId {
+     int NEW_TAB = 4;
+     int GLIC = 5;
+     int FORWARD_BUTTON = 6;
++    int NEW_INCOGNITO_TAB = 7;
++    int OPEN_IN_OTHER_MODE = 8;
++    int RELOAD_PAGE = 9;
++    int BOOKMARK_PAGE = 10;
++    int BOOKMARKS_MANAGER = 11;
++    int HISTORY_MANAGER = 12;
++    int DOWNLOADS_MANAGER = 13;
++    int RECENT_TABS = 14;
++    int EXTENSIONS = 15;
++    int SHARE_PAGE = 16;
++    int FIND_IN_PAGE = 17;
++    int TRANSLATE_PAGE = 18;
++    int DESKTOP_SITE = 19;
++    int PAGE_ZOOM = 20;
++    int QUICK_DELETE = 21;
++    int INSTALL_APP = 22;
++    int AUTO_DARK = 23;
++    int PRINT_PAGE = 24;
++    int SETTINGS = 25;
+ }
+diff --git a/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionUtils.java b/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionUtils.java
+index fe83e2b82a..fc7b9cf815 100644
+--- a/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionUtils.java
++++ b/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionUtils.java
+@@ -27,6 +27,76 @@ public class ActionUtils {
+     // Avoid instantiation.
+     private ActionUtils() {}
+ 
++    private static final class MenuShortcutSpec {
++        final @ActionId int actionId;
++        final @DrawableRes int iconResId;
++        final @StringRes int labelResId;
++
++        MenuShortcutSpec(
++                @ActionId int actionId, @DrawableRes int iconResId, @StringRes int labelResId) {
++            this.actionId = actionId;
++            this.iconResId = iconResId;
++            this.labelResId = labelResId;
++        }
++    }
++
++    private static final MenuShortcutSpec[] MENU_SHORTCUT_SPECS = {
++        new MenuShortcutSpec(
++                ActionId.NEW_INCOGNITO_TAB,
++                R.drawable.ic_incognito,
++                R.string.menu_new_incognito_tab),
++        new MenuShortcutSpec(
++                ActionId.OPEN_IN_OTHER_MODE,
++                R.drawable.ic_incognito,
++                R.string.menu_open_page_in_incognito),
++        new MenuShortcutSpec(
++                ActionId.RELOAD_PAGE,
++                R.drawable.ic_refresh_24dp,
++                R.string.accessibility_btn_refresh),
++        new MenuShortcutSpec(
++                ActionId.BOOKMARK_PAGE, R.drawable.ic_star_24dp, R.string.menu_bookmark),
++        new MenuShortcutSpec(
++                ActionId.BOOKMARKS_MANAGER,
++                R.drawable.ic_folder_blue_24dp,
++                R.string.menu_bookmarks),
++        new MenuShortcutSpec(
++                ActionId.HISTORY_MANAGER, R.drawable.ic_history_24dp, R.string.menu_history),
++        new MenuShortcutSpec(
++                ActionId.DOWNLOADS_MANAGER,
++                R.drawable.ic_download_done_24dp,
++                R.string.menu_downloads),
++        new MenuShortcutSpec(
++                ActionId.RECENT_TABS, R.drawable.devices_black_24dp, R.string.menu_recent_tabs),
++        new MenuShortcutSpec(
++                ActionId.EXTENSIONS, R.drawable.ic_extension_24dp, R.string.menu_extensions),
++        new MenuShortcutSpec(
++                ActionId.SHARE_PAGE, R.drawable.ic_share_white_24dp, R.string.menu_share_page),
++        new MenuShortcutSpec(
++                ActionId.FIND_IN_PAGE, R.drawable.ic_find_in_page, R.string.menu_find_in_page),
++        new MenuShortcutSpec(
++                ActionId.TRANSLATE_PAGE, R.drawable.ic_translate, R.string.menu_translate),
++        new MenuShortcutSpec(
++                ActionId.DESKTOP_SITE,
++                R.drawable.ic_desktop_windows,
++                R.string.menu_request_desktop_site),
++        new MenuShortcutSpec(
++                ActionId.PAGE_ZOOM, R.drawable.ic_zoom, R.string.page_zoom_menu_title),
++        new MenuShortcutSpec(
++                ActionId.QUICK_DELETE,
++                R.drawable.material_ic_delete_24dp,
++                R.string.menu_quick_delete),
++        new MenuShortcutSpec(
++                ActionId.INSTALL_APP,
++                R.drawable.ic_add_to_home_screen,
++                R.string.menu_install_webapp),
++        new MenuShortcutSpec(
++                ActionId.AUTO_DARK,
++                R.drawable.ic_brightness_medium_24dp,
++                R.string.menu_auto_dark_web_contents),
++        new MenuShortcutSpec(ActionId.PRINT_PAGE, R.drawable.sharing_print, R.string.menu_print),
++        new MenuShortcutSpec(ActionId.SETTINGS, R.drawable.settings_cog, R.string.menu_settings),
++    };
++
+     /** Returns whether the data sharing feature is enabled. */
+     public static boolean isDataSharingEnabled() {
+         return ChromeFeatureList.isEnabled(ChromeFeatureList.DATA_SHARING)
+@@ -132,6 +202,17 @@ public class ActionUtils {
+                 /* iconResId= */ Resources.ID_NULL,
+                 R.string.tab_switcher_button_label,
+                 R.string.tab_switcher_button_label);
++
++        // Register customizable menu shortcut actions.
++        for (MenuShortcutSpec spec : MENU_SHORTCUT_SPECS) {
++            registerAction(
++                    registry,
++                    spec.actionId,
++                    ActionProperties.BASE_KEYS,
++                    spec.iconResId,
++                    spec.labelResId,
++                    spec.labelResId);
++        }
+     }
+ 
+     /**
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonContainer.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonContainer.java
+index 778c5b91c8..7a1d944e27 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonContainer.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonContainer.java
+@@ -42,7 +42,7 @@ public class BottomBarButtonContainer extends FrameLayout
+     private @Px int mTargetPaddingTop = -1;
+     private @Px int mTargetPaddingBottom = -1;
+ 
+-    public BottomBarButtonContainer(Context context, AttributeSet attrs) {
++    public BottomBarButtonContainer(Context context, @Nullable AttributeSet attrs) {
+         super(context, attrs);
+     }
+ 
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonManager.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonManager.java
+index 33a65e85fe..5920925564 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonManager.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonManager.java
+@@ -66,7 +66,7 @@ public class BottomBarButtonManager implements Destroyable {
+         public final BottomBarButtonContainer container;
+         public final PropertyModelChangeProcessor.ViewBinder<PropertyModel, View, PropertyKey>
+                 binder;
+-        public final PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey;
++        public final @Nullable PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey;
+         public final boolean initiallyVisible;
+ 
+         /**
+@@ -75,7 +75,8 @@ public class BottomBarButtonManager implements Destroyable {
+          * @param actionId The ID of the action.
+          * @param container The container view for the button.
+          * @param binder The view binder for the button.
+-         * @param visibilityPropertyKey The property key for visibility in the bottom bar model.
++         * @param visibilityPropertyKey The property key for visibility in the bottom bar model, or
++         *     {@code null} when visibility is toggled directly on the container view.
+          * @param initiallyVisible Whether the action is initially requested to be visible in the
+          *     bottom bar upon registration.
+          *     <p>Standard standalone buttons (e.g., Home, New Tab, Tab Switcher, App Menu) should
+@@ -88,7 +89,7 @@ public class BottomBarButtonManager implements Destroyable {
+                 @ActionId int actionId,
+                 BottomBarButtonContainer container,
+                 PropertyModelChangeProcessor.ViewBinder<PropertyModel, View, PropertyKey> binder,
+-                PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey,
++                @Nullable PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey,
+                 boolean initiallyVisible) {
+             this.actionId = actionId;
+             this.container = container;
+@@ -106,7 +107,7 @@ public class BottomBarButtonManager implements Destroyable {
+         private final NullableObservableSupplier<PropertyModel> mSupplier;
+         private final Callback<@Nullable PropertyModel> mObserver;
+         private final @ButtonPosition int mPosition;
+-        private final PropertyModel.WritableBooleanPropertyKey mVisibilityPropertyKey;
++        private final @Nullable PropertyModel.WritableBooleanPropertyKey mVisibilityPropertyKey;
+ 
+         private @Nullable PropertyModel mModel;
+         private @Nullable PropertyModelChangeProcessor<PropertyModel, View, PropertyKey> mMcp;
+@@ -121,7 +122,8 @@ public class BottomBarButtonManager implements Destroyable {
+          * @param supplier Supplier for the action's property model.
+          * @param observer Observer for the model supplier.
+          * @param position The {@link ButtonPosition} in respect to the center button.
+-         * @param visibilityPropertyKey The property key for visibility in the bottom bar model.
++         * @param visibilityPropertyKey The property key for visibility in the bottom bar model, or
++         *     {@code null} when visibility is toggled directly on the container view.
+          * @param initiallyVisible Whether the action is initially requested to be visible.
+          */
+         private ButtonBinding(
+@@ -130,7 +132,7 @@ public class BottomBarButtonManager implements Destroyable {
+                 NullableObservableSupplier<PropertyModel> supplier,
+                 Callback<@Nullable PropertyModel> observer,
+                 @ButtonPosition int position,
+-                PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey,
++                @Nullable PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey,
+                 boolean initiallyVisible) {
+             mContainer = container;
+             mBinder = binder;
+@@ -249,7 +251,7 @@ public class BottomBarButtonManager implements Destroyable {
+             BottomBarButtonContainer container,
+             PropertyModelChangeProcessor.ViewBinder<PropertyModel, View, PropertyKey> binder,
+             @ButtonPosition int position,
+-            PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey,
++            @Nullable PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey,
+             boolean initiallyVisible) {
+         assert mButtons.indexOfKey(actionId) < 0 : "Action already registered: " + actionId;
+ 
+@@ -309,7 +311,9 @@ public class BottomBarButtonManager implements Destroyable {
+             }
+ 
+             if (visible) {
+-                visibleKeys.add(state.mVisibilityPropertyKey);
++                if (state.mVisibilityPropertyKey != null) {
++                    visibleKeys.add(state.mVisibilityPropertyKey);
++                }
+                 balance += state.mPosition;
+                 if (state.mVisibilityPropertyKey == BottomBarProperties.IS_EXTRA_BUTTON_VISIBLE) {
+                     activeExtraActionId = actionId;
+@@ -322,11 +326,15 @@ public class BottomBarButtonManager implements Destroyable {
+         // property change event is dispatched.
+         mBottomBarModel.set(BottomBarProperties.EXTRA_BUTTON_ACTION_ID, activeExtraActionId);
+ 
+-        // Apply visibility to the bottom bar model based on the collected visible keys.
++        // Apply visibility to the bottom bar model or directly to dynamic shortcut containers.
+         for (int i = 0; i < mButtons.size(); i++) {
+             ButtonBinding state = mButtons.valueAt(i);
+-            boolean keyVisible = visibleKeys.contains(state.mVisibilityPropertyKey);
+-            mBottomBarModel.set(state.mVisibilityPropertyKey, keyVisible);
++            if (state.mVisibilityPropertyKey != null) {
++                boolean keyVisible = visibleKeys.contains(state.mVisibilityPropertyKey);
++                mBottomBarModel.set(state.mVisibilityPropertyKey, keyVisible);
++            } else {
++                state.mContainer.setVisibility(isVisible(state) ? View.VISIBLE : View.GONE);
++            }
+         }
+ 
+         mHasCenteredButton = balance == ButtonPosition.CENTER;
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
+index fc046e4759..5f74f5a5fe 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
+@@ -40,16 +40,64 @@ public class BottomBarConfigUtils {
+     public static final String BUTTON_TAB_SWITCHER = "tab_switcher";
+     public static final String BUTTON_APP_MENU = "app_menu";
+     public static final String BUTTON_NEW_TAB = "new_tab";
+-
+-    public static final List<String> ALL_CUSTOMIZABLE_BUTTONS =
++    public static final String BUTTON_NEW_INCOGNITO_TAB = "new_incognito_tab";
++    public static final String BUTTON_OPEN_IN_OTHER_MODE = "open_in_other_mode";
++    public static final String BUTTON_RELOAD = "reload";
++    public static final String BUTTON_BOOKMARK_PAGE = "bookmark_page";
++    public static final String BUTTON_BOOKMARKS = "bookmarks";
++    public static final String BUTTON_HISTORY = "history";
++    public static final String BUTTON_DOWNLOADS = "downloads";
++    public static final String BUTTON_RECENT_TABS = "recent_tabs";
++    public static final String BUTTON_EXTENSIONS = "extensions";
++    public static final String BUTTON_SHARE = "share";
++    public static final String BUTTON_FIND_IN_PAGE = "find_in_page";
++    public static final String BUTTON_TRANSLATE = "translate";
++    public static final String BUTTON_DESKTOP_SITE = "desktop_site";
++    public static final String BUTTON_PAGE_ZOOM = "page_zoom";
++    public static final String BUTTON_QUICK_DELETE = "quick_delete";
++    public static final String BUTTON_INSTALL_APP = "install_app";
++    public static final String BUTTON_AUTO_DARK = "auto_dark";
++    public static final String BUTTON_PRINT = "print";
++    public static final String BUTTON_SETTINGS = "settings";
++
++    public static final List<String> MENU_SHORTCUT_BUTTONS =
+             Collections.unmodifiableList(
+                     Arrays.asList(
+-                            BUTTON_BACK,
+-                            BUTTON_FORWARD,
+-                            BUTTON_HOME,
+-                            BUTTON_TAB_SWITCHER,
+-                            BUTTON_APP_MENU,
+-                            BUTTON_NEW_TAB));
++                            BUTTON_NEW_INCOGNITO_TAB,
++                            BUTTON_OPEN_IN_OTHER_MODE,
++                            BUTTON_RELOAD,
++                            BUTTON_BOOKMARK_PAGE,
++                            BUTTON_BOOKMARKS,
++                            BUTTON_HISTORY,
++                            BUTTON_DOWNLOADS,
++                            BUTTON_RECENT_TABS,
++                            BUTTON_EXTENSIONS,
++                            BUTTON_SHARE,
++                            BUTTON_FIND_IN_PAGE,
++                            BUTTON_TRANSLATE,
++                            BUTTON_DESKTOP_SITE,
++                            BUTTON_PAGE_ZOOM,
++                            BUTTON_QUICK_DELETE,
++                            BUTTON_INSTALL_APP,
++                            BUTTON_AUTO_DARK,
++                            BUTTON_PRINT,
++                            BUTTON_SETTINGS));
++
++    public static final List<String> ALL_CUSTOMIZABLE_BUTTONS;
++
++    static {
++        List<String> allButtons =
++                new java.util.ArrayList<>(
++                        Arrays.asList(
++                                BUTTON_BACK,
++                                BUTTON_FORWARD,
++                                BUTTON_HOME,
++                                BUTTON_TAB_SWITCHER,
++                                BUTTON_APP_MENU,
++                                BUTTON_NEW_TAB));
++        allButtons.addAll(MENU_SHORTCUT_BUTTONS);
++        ALL_CUSTOMIZABLE_BUTTONS = Collections.unmodifiableList(allButtons);
++    }
+ 
+     public static final List<String> DEFAULT_BUTTON_ORDER =
+             Collections.unmodifiableList(
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
+index d5c5806979..00009752c3 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
+@@ -232,6 +232,19 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
+                             /* initiallyVisible= */ true));
+         }
+ 
++        for (@ActionId int actionId : BottomBarMediator.getMenuShortcutActionIds()) {
++            BottomBarButtonContainer shortcutContainer =
++                    view.getOrCreateDynamicContainer(actionId);
++            shortcutContainer.inflateStub();
++            configs.add(
++                    new ActionConfig(
++                            actionId,
++                            shortcutContainer,
++                            ActionButtonBinder::bind,
++                            /* visibilityPropertyKey= */ null,
++                            /* initiallyVisible= */ false));
++        }
++
+         return configs;
+     }
+ 
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
+index f75048366b..55c0744fe1 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
+@@ -56,6 +56,47 @@ public class BottomBarMediator
+                 LayoutStateObserver,
+                 SharedPreferences.OnSharedPreferenceChangeListener,
+                 Destroyable {
++    private static final class ShortcutEntry {
++        final String buttonKey;
++        final @ActionId int actionId;
++
++        ShortcutEntry(String buttonKey, @ActionId int actionId) {
++            this.buttonKey = buttonKey;
++            this.actionId = actionId;
++        }
++    }
++
++    private static final ShortcutEntry[] MENU_SHORTCUT_ENTRIES = {
++        new ShortcutEntry(
++                BottomBarConfigUtils.BUTTON_NEW_INCOGNITO_TAB, ActionId.NEW_INCOGNITO_TAB),
++        new ShortcutEntry(
++                BottomBarConfigUtils.BUTTON_OPEN_IN_OTHER_MODE, ActionId.OPEN_IN_OTHER_MODE),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_RELOAD, ActionId.RELOAD_PAGE),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_BOOKMARK_PAGE, ActionId.BOOKMARK_PAGE),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_BOOKMARKS, ActionId.BOOKMARKS_MANAGER),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_HISTORY, ActionId.HISTORY_MANAGER),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_DOWNLOADS, ActionId.DOWNLOADS_MANAGER),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_RECENT_TABS, ActionId.RECENT_TABS),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_EXTENSIONS, ActionId.EXTENSIONS),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_SHARE, ActionId.SHARE_PAGE),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_FIND_IN_PAGE, ActionId.FIND_IN_PAGE),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_TRANSLATE, ActionId.TRANSLATE_PAGE),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_DESKTOP_SITE, ActionId.DESKTOP_SITE),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_PAGE_ZOOM, ActionId.PAGE_ZOOM),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_QUICK_DELETE, ActionId.QUICK_DELETE),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_INSTALL_APP, ActionId.INSTALL_APP),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_AUTO_DARK, ActionId.AUTO_DARK),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_PRINT, ActionId.PRINT_PAGE),
++        new ShortcutEntry(BottomBarConfigUtils.BUTTON_SETTINGS, ActionId.SETTINGS),
++    };
++
++    /*package*/ static @ActionId int[] getMenuShortcutActionIds() {
++        @ActionId int[] ids = new @ActionId int[MENU_SHORTCUT_ENTRIES.length];
++        for (int i = 0; i < MENU_SHORTCUT_ENTRIES.length; i++) {
++            ids[i] = MENU_SHORTCUT_ENTRIES[i].actionId;
++        }
++        return ids;
++    }
+     /** Delegate for compositor-level visibility changes. */
+     public interface VisibilityDelegate {
+         /**
+@@ -504,6 +545,9 @@ public class BottomBarMediator
+             setButtonVisibility(
+                     ActionId.APP_MENU, keys.contains(BottomBarConfigUtils.BUTTON_APP_MENU));
+         }
++        for (ShortcutEntry entry : MENU_SHORTCUT_ENTRIES) {
++            setButtonVisibility(entry.actionId, keys.contains(entry.buttonKey));
++        }
+     }
+ 
+     private static @ActionId int toActionId(String buttonKey) {
+@@ -521,6 +565,11 @@ public class BottomBarMediator
+             case BottomBarConfigUtils.BUTTON_NEW_TAB:
+                 return ActionId.NEW_TAB;
+             default:
++                for (ShortcutEntry entry : MENU_SHORTCUT_ENTRIES) {
++                    if (entry.buttonKey.equals(buttonKey)) {
++                        return entry.actionId;
++                    }
++                }
+                 return ActionId.NONE;
+         }
+     }
+diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
+index 27e7b7ebd3..a231a017e5 100644
+--- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
++++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
+@@ -14,9 +14,13 @@ import android.graphics.drawable.Drawable;
+ import android.graphics.drawable.LayerDrawable;
+ import android.graphics.drawable.RippleDrawable;
+ import android.util.AttributeSet;
++import android.util.SparseArray;
++import android.view.Gravity;
+ import android.view.MotionEvent;
+ import android.view.View;
+ import android.view.ViewGroup;
++import android.view.ViewStub;
++import android.widget.FrameLayout;
+ import android.widget.LinearLayout;
+ 
+ import androidx.annotation.ColorInt;
+@@ -42,6 +46,8 @@ public class BottomBarView extends LinearLayout {
+     private BottomBarButtonContainer mNewTabContainer;
+     private BottomBarButtonContainer mTabSwitcherContainer;
+     private BottomBarButtonContainer mAppMenuContainer;
++    private final SparseArray<BottomBarButtonContainer> mDynamicContainers = new SparseArray<>();
++    private final SparseArray<RippleDrawable> mDynamicRipples = new SparseArray<>();
+     private View mNewTabButton;
+     private LayerDrawable mNewTabBackground;
+     private RippleDrawable mNewTabRippleBackground;
+@@ -167,6 +173,9 @@ public class BottomBarView extends LinearLayout {
+         for (BottomBarButtonContainer container : mOtherContainers) {
+             container.setTargetPaddings(hPad, 0, 0);
+         }
++        for (int i = 0; i < mDynamicContainers.size(); i++) {
++            mDynamicContainers.valueAt(i).setTargetPaddings(hPad, 0, 0);
++        }
+     }
+ 
+     private void updateDrawableLayerInsets() {
+@@ -177,6 +186,9 @@ public class BottomBarView extends LinearLayout {
+                 applyVerticalLayerInset(ripple);
+             }
+         }
++        for (int i = 0; i < mDynamicRipples.size(); i++) {
++            applyVerticalLayerInset(mDynamicRipples.valueAt(i));
++        }
+     }
+ 
+     private void applyVerticalLayerInset(LayerDrawable drawable) {
+@@ -228,6 +240,9 @@ public class BottomBarView extends LinearLayout {
+                 ripple.setColor(mCachedOtherRipplesColorStateList);
+             }
+         }
++        for (int i = 0; i < mDynamicRipples.size(); i++) {
++            mDynamicRipples.valueAt(i).setColor(mCachedOtherRipplesColorStateList);
++        }
+         mNewTabRippleNoBackground.setColor(mCachedOtherRipplesColorStateList);
+     }
+ 
+@@ -254,6 +269,9 @@ public class BottomBarView extends LinearLayout {
+         mNewTabContainer.setColorScheme(mCachedIconTint, scheme);
+         mTabSwitcherContainer.setColorScheme(mCachedIconTint, scheme);
+         mAppMenuContainer.setColorScheme(mCachedIconTint, scheme);
++        for (int i = 0; i < mDynamicContainers.size(); i++) {
++            mDynamicContainers.valueAt(i).setColorScheme(mCachedIconTint, scheme);
++        }
+     }
+ 
+     /** Resets the view colors to its configured {@link BrandedColorScheme}. */
+@@ -311,11 +329,22 @@ public class BottomBarView extends LinearLayout {
+             for (int i = 0; i < mOtherContainers.length; i++) {
+                 mOtherRipples[i] = BottomBarUtils.createHoverableRipple(context, colorScheme);
+             }
++            for (int i = 0; i < mDynamicContainers.size(); i++) {
++                RippleDrawable ripple = BottomBarUtils.createHoverableRipple(context, colorScheme);
++                mDynamicRipples.put(mDynamicContainers.keyAt(i), ripple);
++            }
+             mNewTabRippleNoBackground = BottomBarUtils.createHoverableRipple(context, colorScheme);
+             updateDrawableLayerInsets();
+             for (int i = 0; i < mOtherContainers.length; i++) {
+                 mOtherContainers[i].setTargetBackground(mOtherRipples[i]);
+             }
++            for (int i = 0; i < mDynamicContainers.size(); i++) {
++                int key = mDynamicContainers.keyAt(i);
++                RippleDrawable ripple = mDynamicRipples.get(key);
++                if (ripple != null) {
++                    mDynamicContainers.valueAt(i).setTargetBackground(ripple);
++                }
++            }
+             setNewTabButtonBackground(mNewTabRippleNoBackground);
+         }
+ 
+@@ -328,6 +357,9 @@ public class BottomBarView extends LinearLayout {
+         mNewTabContainer.setColorScheme(tint, colorScheme);
+         mTabSwitcherContainer.setColorScheme(tint, colorScheme);
+         mAppMenuContainer.setColorScheme(tint, colorScheme);
++        for (int i = 0; i < mDynamicContainers.size(); i++) {
++            mDynamicContainers.valueAt(i).setColorScheme(tint, colorScheme);
++        }
+     }
+ 
+     public void setNewTabBackgroundVisible(boolean visible) {
+@@ -386,6 +418,9 @@ public class BottomBarView extends LinearLayout {
+         desired.add(mAppMenuContainer);
+         desired.add(mNewTabContainer);
+         desired.add(mExtraContainer);
++        for (int i = 0; i < mDynamicContainers.size(); i++) {
++            desired.add(mDynamicContainers.valueAt(i));
++        }
+ 
+         List<BottomBarButtonContainer> targetOrder = new ArrayList<>(desired);
+         if (getChildCount() == targetOrder.size()) {
+@@ -417,6 +452,47 @@ public class BottomBarView extends LinearLayout {
+         }
+     }
+ 
++    /*package*/ BottomBarButtonContainer getOrCreateDynamicContainer(@ActionId int actionId) {
++        BottomBarButtonContainer existing = mDynamicContainers.get(actionId);
++        if (existing != null) return existing;
++
++        Context context = getContext();
++        BottomBarButtonContainer container = new BottomBarButtonContainer(context, null);
++        container.setVisibility(View.GONE);
++        ViewStub stub = new ViewStub(context);
++        stub.setLayoutResource(R.layout.bottom_bar_generic_template);
++        FrameLayout.LayoutParams stubLp =
++                new FrameLayout.LayoutParams(
++                        context.getResources().getDimensionPixelSize(R.dimen.toolbar_button_width),
++                        ViewGroup.LayoutParams.MATCH_PARENT);
++        stubLp.gravity = Gravity.CENTER;
++        container.addView(stub, stubLp);
++
++        int hPad =
++                context.getResources()
++                        .getDimensionPixelSize(R.dimen.bottom_bar_button_padding_horizontal);
++        container.setTargetPaddings(hPad, 0, 0);
++
++        if (mColorScheme != null) {
++            RippleDrawable ripple = BottomBarUtils.createHoverableRipple(context, mColorScheme);
++            if (mCachedOtherRipplesColorStateList != null) {
++                ripple.setColor(mCachedOtherRipplesColorStateList);
++            }
++            applyVerticalLayerInset(ripple);
++            mDynamicRipples.put(actionId, ripple);
++            container.setTargetBackground(ripple);
++            ColorStateList tint =
++                    mCachedIconTint != null
++                            ? mCachedIconTint
++                            : BottomBarUtils.getIconColorStateList(context, mColorScheme);
++            container.setColorScheme(tint, mColorScheme);
++        }
++
++        mDynamicContainers.put(actionId, container);
++        addView(container, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f));
++        return container;
++    }
++
+     @Nullable BottomBarButtonContainer getContainerForAction(@ActionId int actionId) {
+         switch (actionId) {
+             case ActionId.BACK_BUTTON:
+@@ -434,7 +510,7 @@ public class BottomBarView extends LinearLayout {
+             case ActionId.APP_MENU:
+                 return mAppMenuContainer;
+             default:
+-                return null;
++                return mDynamicContainers.get(actionId);
+         }
+     }
+ 
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
+index afcfd54a3b..82d943539d 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
+@@ -2196,4 +2196,5 @@
+ <translation id="7685188267950273125">앱 전용 다운로드 폴더</translation>
+ <translation id="3904896371629582367">앱 전용 저장소 내부에 저장</translation>
+ <translation id="1177267558686997591">다른 위치에 저장…</translation>
++<translation id="1469467797316588455">다른 모드에서 열기</translation>
+ </translationbundle>
+\ No newline at end of file
+diff --git a/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp b/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp
+index 80c490d08d..5ea95691d0 100644
+--- a/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp
++++ b/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp
+@@ -105,4 +105,7 @@
+   <message name="IDS_BOTTOM_BAR_BUTTON_NEW_TAB" desc="Label for New tab button in bottom toolbar settings">
+     New tab
+   </message>
++  <message name="IDS_BOTTOM_BAR_BUTTON_OPEN_IN_OTHER_MODE" desc="Label for Open in other mode shortcut button in bottom toolbar settings">
++    Open in other mode
++  </message>
+ </grit-part>
+-- 
+2.56.1
+

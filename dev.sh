@@ -20,8 +20,9 @@ Usage: ./dev.sh COMMAND [OPTION]
   errors     Show bounded diagnostics from the latest build log.
   update     Check official Titanium updates [--check | --preview | --apply | --verify | --rollback].
              Use update --help for options, or update --local for the existing patch check.
-  test-privacy  Serve the local storage test [--device SERIAL | --no-adb].
-  help       Show this help.
+  test-privacy   Serve the local storage test [--device SERIAL | --no-adb].
+  test-download  Serve/run the download regression test [--device SERIAL | --auto].
+  help           Show this help.
 
 TITANIUM_JOBS sets the job count. TITANIUM_DEVICE selects the ADB serial.
 TITANIUM_ADB selects adb or adb.exe. The default workspace is .titanium-dev.
@@ -32,6 +33,10 @@ EOF
     test-privacy)
         shift
         exec python3 "$root/dev/privacy.py" "$@"
+        ;;
+    test-download)
+        shift
+        exec python3 "$root/dev/download_test.py" "$@"
         ;;
     update)
         case "${2:-}" in

@@ -1,0 +1,463 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
+Date: Sun, 6 Dec 2026 23:47:24 +0900
+Subject: [PATCH] Guard Titanium extension download redirect and auto-dismiss
+ canceled location dialogs
+
+---
+ .../android/download_dialog_bridge.cc         | 40 ++++++++
+ .../download/android/download_dialog_bridge.h | 18 +++-
+ .../download/DownloadDialogBridge.java        | 30 ++++++
+ .../chrome_download_manager_delegate.cc       | 11 ++-
+ .../chrome_download_manager_delegate.h        |  3 +-
+ .../extensions/api/downloads/downloads_api.cc | 98 +++++++++++++++++++
+ .../extensions/api/downloads/downloads_api.h  | 17 ++++
+ 7 files changed, 211 insertions(+), 6 deletions(-)
+
+diff --git a/chrome/browser/download/android/download_dialog_bridge.cc b/chrome/browser/download/android/download_dialog_bridge.cc
+index da943736e9..b186c225b8 100644
+--- a/chrome/browser/download/android/download_dialog_bridge.cc
++++ b/chrome/browser/download/android/download_dialog_bridge.cc
+@@ -29,6 +29,15 @@ DownloadDialogResult::~DownloadDialogResult() = default;
+ 
+ // -----------------------------------------------------------------------------
+ // DownloadDialogBridge.
++// static
++bool DownloadDialogBridge::IsPackageInstalled(const std::string& package_name) {
++  if (package_name.empty()) {
++    return false;
++  }
++  JNIEnv* env = base::android::AttachCurrentThread();
++  return Java_DownloadDialogBridge_isPackageInstalled(env, package_name);
++}
++
+ DownloadDialogBridge::DownloadDialogBridge() : is_dialog_showing_(false) {
+   JNIEnv* env = base::android::AttachCurrentThread();
+   java_obj_.Reset(env, Java_DownloadDialogBridge_create(
+@@ -71,6 +80,7 @@ void DownloadDialogBridge::ShowDialog(
+     return;
+   }
+ 
++  download_observation_.Reset();
+   is_dialog_showing_ = true;
+ 
+   JNIEnv* env = base::android::AttachCurrentThread();
+@@ -81,9 +91,38 @@ void DownloadDialogBridge::ShowDialog(
+       profile->GetJavaObject());
+ }
+ 
++void DownloadDialogBridge::AttachDownload(download::DownloadItem* download) {
++  download_observation_.Reset();
++  if (download && is_dialog_showing_) {
++    download_observation_.Observe(download);
++  }
++}
++
++void DownloadDialogBridge::DismissDialog() {
++  download_observation_.Reset();
++  if (!is_dialog_showing_) {
++    return;
++  }
++  is_dialog_showing_ = false;
++  dialog_callback_.Reset();
++  JNIEnv* env = base::android::AttachCurrentThread();
++  Java_DownloadDialogBridge_dismissDialog(env, java_obj_);
++}
++
++void DownloadDialogBridge::OnDownloadUpdated(download::DownloadItem* download) {
++  if (download->GetState() != download::DownloadItem::IN_PROGRESS) {
++    DismissDialog();
++  }
++}
++
++void DownloadDialogBridge::OnDownloadDestroyed(download::DownloadItem* download) {
++  DismissDialog();
++}
++
+ void DownloadDialogBridge::OnComplete(JNIEnv* env,
+                                       const std::string& returned_path,
+                                       bool did_user_confirm) {
++  download_observation_.Reset();
+   DownloadDialogResult dialog_result;
+   dialog_result.location_result =
+       did_user_confirm
+@@ -96,6 +135,7 @@ void DownloadDialogBridge::OnComplete(JNIEnv* env,
+ }
+ 
+ void DownloadDialogBridge::OnCanceled(JNIEnv* env) {
++  download_observation_.Reset();
+   if (dialog_callback_) {
+     DownloadDialogResult dialog_result;
+     dialog_result.location_result = DownloadLocationDialogResult::USER_CANCELED;
+diff --git a/chrome/browser/download/android/download_dialog_bridge.h b/chrome/browser/download/android/download_dialog_bridge.h
+index a2f6884bba..f9abc1e345 100644
+--- a/chrome/browser/download/android/download_dialog_bridge.h
++++ b/chrome/browser/download/android/download_dialog_bridge.h
+@@ -11,7 +11,9 @@
+ #include "base/android/scoped_java_ref.h"
+ #include "base/files/file_path.h"
+ #include "base/functional/callback.h"
++#include "base/scoped_observation.h"
+ #include "chrome/browser/download/download_dialog_types.h"
++#include "components/download/public/common/download_item.h"
+ #include "net/base/network_change_notifier.h"
+ #include "ui/gfx/native_ui_types.h"
+ 
+@@ -32,15 +34,17 @@ struct DownloadDialogResult {
+ // Used to show a dialog for the user to select download details, such as file
+ // location, file name. and download start time.
+ // TODO(xingliu): Move logic out of the bridge, and write a test.
+-class DownloadDialogBridge {
++class DownloadDialogBridge : public download::DownloadItem::Observer {
+  public:
+   using DialogCallback = base::OnceCallback<void(DownloadDialogResult)>;
+ 
++  static bool IsPackageInstalled(const std::string& package_name);
++
+   DownloadDialogBridge();
+   DownloadDialogBridge(const DownloadDialogBridge&) = delete;
+   DownloadDialogBridge& operator=(const DownloadDialogBridge&) = delete;
+ 
+-  virtual ~DownloadDialogBridge();
++  ~DownloadDialogBridge() override;
+ 
+   // Shows the download dialog.
+   virtual void ShowDialog(
+@@ -52,6 +56,13 @@ class DownloadDialogBridge {
+       Profile* profile,
+       DialogCallback dialog_callback);
+ 
++  void AttachDownload(download::DownloadItem* download);
++  void DismissDialog();
++
++  // download::DownloadItem::Observer:
++  void OnDownloadUpdated(download::DownloadItem* download) override;
++  void OnDownloadDestroyed(download::DownloadItem* download) override;
++
+   void OnComplete(JNIEnv* env,
+                   const std::string& returned_path,
+                   bool did_user_confirm);
+@@ -65,6 +76,9 @@ class DownloadDialogBridge {
+   bool is_dialog_showing_;
+   base::android::ScopedJavaGlobalRef<jobject> java_obj_;
+   DialogCallback dialog_callback_;
++  base::ScopedObservation<download::DownloadItem,
++                          download::DownloadItem::Observer>
++      download_observation_{this};
+ };
+ 
+ #endif  // CHROME_BROWSER_DOWNLOAD_ANDROID_DOWNLOAD_DIALOG_BRIDGE_H_
+diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDialogBridge.java b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDialogBridge.java
+index 47f71a46c8..9f697ef13e 100644
+--- a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDialogBridge.java
++++ b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadDialogBridge.java
+@@ -15,6 +15,7 @@ import org.jni_zero.CalledByNative;
+ import org.jni_zero.JniType;
+ import org.jni_zero.NativeMethods;
+ 
++import org.chromium.base.PackageUtils;
+ import org.chromium.build.annotations.NullMarked;
+ import org.chromium.build.annotations.Nullable;
+ import org.chromium.chrome.browser.download.DownloadLocationDialogMetrics.DownloadLocationSuggestionEvent;
+@@ -49,6 +50,8 @@ public class DownloadDialogBridge implements DownloadLocationDialogController {
+     // is not shown and the result is selected without user input, e.g. because there is only one
+     // option to choose from.
+     private boolean mDidUserConfirm;
++    private boolean mDialogActive;
++    private boolean mDismissingFromNative;
+ 
+     @VisibleForTesting
+     DownloadDialogBridge(
+@@ -83,6 +86,7 @@ public class DownloadDialogBridge implements DownloadLocationDialogController {
+             Profile profile) {
+         mWindowAndroid = windowAndroid;
+         mProfile = profile;
++        mDialogActive = true;
+         Activity activity = windowAndroid.getActivity().get();
+         if (!(activity instanceof ModalDialogManagerHolder)) {
+             onCancel();
+@@ -92,6 +96,9 @@ public class DownloadDialogBridge implements DownloadLocationDialogController {
+         DownloadDirectoryProvider.getInstance()
+                 .getAllDirectoriesOptions(
+                         (dirs) -> {
++                            if (!mDialogActive || mNativeDownloadDialogBridge == 0) {
++                                return;
++                            }
+                             ModalDialogManager modalDialogManager =
+                                     ((ModalDialogManagerHolder) activity).getModalDialogManager();
+ 
+@@ -140,7 +147,25 @@ public class DownloadDialogBridge implements DownloadLocationDialogController {
+                 mContext, mModalDialogManager, totalBytes, dialogType, suggestedPath, profile);
+     }
+ 
++    @CalledByNative
++    private static boolean isPackageInstalled(@JniType("std::string") String packageName) {
++        return !packageName.isEmpty() && PackageUtils.isPackageInstalled(packageName);
++    }
++
++    @CalledByNative
++    private void dismissDialog() {
++        mDialogActive = false;
++        mDismissingFromNative = true;
++        try {
++            mLocationDialog.destroy();
++        } finally {
++            mDismissingFromNative = false;
++        }
++        resetDialogState();
++    }
++
+     private void onComplete() {
++        mDialogActive = false;
+         if (mNativeDownloadDialogBridge == 0) {
+             resetDialogState();
+             return;
+@@ -152,6 +177,11 @@ public class DownloadDialogBridge implements DownloadLocationDialogController {
+     }
+ 
+     private void onCancel() {
++        mDialogActive = false;
++        if (mDismissingFromNative) {
++            resetDialogState();
++            return;
++        }
+         if (mNativeDownloadDialogBridge == 0) {
+             resetDialogState();
+             return;
+diff --git a/chrome/browser/download/chrome_download_manager_delegate.cc b/chrome/browser/download/chrome_download_manager_delegate.cc
+index 59147e651b..2ab457a74b 100644
+--- a/chrome/browser/download/chrome_download_manager_delegate.cc
++++ b/chrome/browser/download/chrome_download_manager_delegate.cc
+@@ -759,7 +759,8 @@ void ChromeDownloadManagerDelegate::ShowDownloadDialog(
+     int64_t total_bytes,
+     DownloadLocationDialogType dialog_type,
+     const base::FilePath& suggested_path,
+-    DownloadDialogBridge::DialogCallback callback) {
++    DownloadDialogBridge::DialogCallback callback,
++    download::DownloadItem* download) {
+   CHECK(download_dialog_bridge_, base::NotFatalUntil::M161);
+   if (web_contents) {
+     auto fullscreen_block =
+@@ -779,6 +780,9 @@ void ChromeDownloadManagerDelegate::ShowDownloadDialog(
+       web_contents ? web_contents->GetTopLevelNativeWindow() : nullptr,
+       total_bytes, connection_type, dialog_type, suggested_path, profile_,
+       std::move(callback));
++  if (download) {
++    download_dialog_bridge_->AttachDownload(download);
++  }
+ }
+ 
+ void ChromeDownloadManagerDelegate::SetDownloadDialogBridgeForTesting(
+@@ -1783,7 +1787,7 @@ void ChromeDownloadManagerDelegate::RequestConfirmation(
+ 
+   ShowDownloadDialog(
+       web_contents, download->GetTotalBytes(), dialog_type, suggested_path,
+-      base::BindOnce(&OnDownloadDialogClosed, std::move(callback)));
++      base::BindOnce(&OnDownloadDialogClosed, std::move(callback)), download);
+   return;
+ 
+ #else   // BUILDFLAG(IS_ANDROID)
+@@ -1922,7 +1926,8 @@ void ChromeDownloadManagerDelegate::GenerateUniqueFileNameDone(
+       ShowDownloadDialog(
+           web_contents, 0 /* total_bytes */,
+           DownloadLocationDialogType::NAME_CONFLICT, target_path,
+-          base::BindOnce(&OnDownloadDialogClosed, std::move(callback)));
++          base::BindOnce(&OnDownloadDialogClosed, std::move(callback)),
++          download);
+       return;
+     }
+ 
+diff --git a/chrome/browser/download/chrome_download_manager_delegate.h b/chrome/browser/download/chrome_download_manager_delegate.h
+index 40633b1f14..41843c4495 100644
+--- a/chrome/browser/download/chrome_download_manager_delegate.h
++++ b/chrome/browser/download/chrome_download_manager_delegate.h
+@@ -105,7 +105,8 @@ class ChromeDownloadManagerDelegate
+                           int64_t total_bytes,
+                           DownloadLocationDialogType dialog_type,
+                           const base::FilePath& suggested_path,
+-                          DownloadDialogBridge::DialogCallback callback);
++                          DownloadDialogBridge::DialogCallback callback,
++                          download::DownloadItem* download = nullptr);
+ 
+   void SetDownloadDialogBridgeForTesting(DownloadDialogBridge* bridge);
+   void SetDownloadMessageBridgeForTesting(DownloadMessageBridge* bridge);
+diff --git a/chrome/browser/extensions/api/downloads/downloads_api.cc b/chrome/browser/extensions/api/downloads/downloads_api.cc
+index 98c6033f2a..074221724a 100644
+--- a/chrome/browser/extensions/api/downloads/downloads_api.cc
++++ b/chrome/browser/extensions/api/downloads/downloads_api.cc
+@@ -102,6 +102,12 @@
+ #include "components/safe_browsing/core/common/features.h"
+ #endif
+ 
++#if BUILDFLAG(IS_ANDROID)
++#include "chrome/browser/download/android/download_dialog_bridge.h"
++#include "extensions/browser/api/storage/storage_area_namespace.h"
++#include "extensions/browser/api/storage/storage_frontend.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ using content::BrowserContext;
+@@ -2151,9 +2157,41 @@ void ExtensionDownloadsEventRouter::OnDownloadCreated(
+   // download_item->GetFileExternallyRemoved() should always return false for
+   // unfinished download.
+   base::DictValue json_item = DownloadItemToJSON(download_item, profile_);
++#if BUILDFLAG(IS_ANDROID)
++  static constexpr char kTitaniumExtensionId[] =
++      "jlbggdgofbcndkkdimpeccablefilpkm";
++  const Extension* titanium_ext = nullptr;
++  if (router->ExtensionHasEventListener(kTitaniumExtensionId,
++                                        downloads::OnCreated::kEventName)) {
++    titanium_ext =
++        ExtensionRegistry::Get(profile_)->enabled_extensions().GetByID(
++            kTitaniumExtensionId);
++  }
++  if (titanium_ext) {
++    Event::WillDispatchCallback skip_titanium = base::BindRepeating(
++        [](const ExtensionId& skipped_id, content::BrowserContext*,
++           mojom::ContextType, const Extension* extension,
++           const base::DictValue*, std::optional<base::ListValue>&,
++           mojom::EventFilteringInfoPtr&, bool*) {
++          return extension && extension->id() != skipped_id;
++        },
++        ExtensionId(kTitaniumExtensionId));
++    DispatchEvent(events::DOWNLOADS_ON_CREATED,
++                  downloads::OnCreated::kEventName, true,
++                  std::move(skip_titanium), base::Value(json_item.Clone()));
++    MaybeDispatchOnCreatedToTitanium(base::WrapRefCounted(titanium_ext),
++                                     json_item.Clone());
++  } else {
++    DispatchEvent(events::DOWNLOADS_ON_CREATED,
++                  downloads::OnCreated::kEventName, true,
++                  Event::WillDispatchCallback(),
++                  base::Value(json_item.Clone()));
++  }
++#else
+   DispatchEvent(events::DOWNLOADS_ON_CREATED, downloads::OnCreated::kEventName,
+                 true, Event::WillDispatchCallback(),
+                 base::Value(json_item.Clone()));
++#endif
+   if (!ExtensionDownloadsEventRouterData::Get(download_item) &&
+       (router->HasEventListener(downloads::OnChanged::kEventName) ||
+        router->HasEventListener(
+@@ -2294,6 +2332,66 @@ void ExtensionDownloadsEventRouter::DispatchEvent(
+   EventRouter::Get(profile_)->BroadcastEvent(std::move(event));
+ }
+ 
++#if BUILDFLAG(IS_ANDROID)
++void ExtensionDownloadsEventRouter::MaybeDispatchOnCreatedToTitanium(
++    scoped_refptr<const Extension> extension,
++    base::DictValue json_item) {
++  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M161);
++  StorageFrontend* storage = StorageFrontend::Get(profile_);
++  if (!storage) {
++    return;
++  }
++  storage->GetValues(
++      std::move(extension), StorageAreaNamespace::kLocal,
++      std::vector<std::string>{"enabled", "packageName"},
++      base::BindOnce(&ExtensionDownloadsEventRouter::OnTitaniumSettingsLoaded,
++                     weak_ptr_factory_.GetWeakPtr(), std::move(json_item)));
++}
++
++void ExtensionDownloadsEventRouter::OnTitaniumSettingsLoaded(
++    base::DictValue json_item,
++    StorageFrontend::GetResult result) {
++  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M161);
++  if (!result.status.success ||
++      !result.data.has_value()) {
++    return;
++  }
++  if (!result.data->FindBool("enabled").value_or(false)) {
++    return;
++  }
++  const std::string* raw_pkg = result.data->FindString("packageName");
++  std::string_view package_name =
++      raw_pkg ? base::TrimWhitespaceASCII(*raw_pkg, base::TRIM_ALL)
++              : std::string_view();
++  if (package_name.empty()) {
++    LOG(WARNING) << "Titanium download redirect enabled without target "
++                    "package; keeping Chromium download.";
++    return;
++  }
++  if (!DownloadDialogBridge::IsPackageInstalled(std::string(package_name))) {
++    LOG(WARNING) << "Titanium download redirect target package is not "
++                    "installed; keeping Chromium download.";
++    return;
++  }
++  static constexpr char kTitaniumExtensionId[] =
++      "jlbggdgofbcndkkdimpeccablefilpkm";
++  EventRouter* router = EventRouter::Get(profile_);
++  if (!router ||
++      !ExtensionRegistry::Get(profile_)->enabled_extensions().Contains(
++          kTitaniumExtensionId)) {
++    return;
++  }
++  auto args = base::MakeRefCounted<EventArgs>();
++  args->data.Append(std::move(json_item));
++  Profile* restrict_to_browser_context =
++      !profile_->IsOffTheRecord() ? nullptr : profile_.get();
++  auto event = std::make_unique<Event>(
++      events::DOWNLOADS_ON_CREATED, downloads::OnCreated::kEventName,
++      std::move(args), restrict_to_browser_context);
++  router->DispatchEventToExtension(kTitaniumExtensionId, std::move(event));
++}
++#endif
++
+ void ExtensionDownloadsEventRouter::OnExtensionUnloaded(
+     content::BrowserContext* browser_context,
+     const Extension* extension,
+diff --git a/chrome/browser/extensions/api/downloads/downloads_api.h b/chrome/browser/extensions/api/downloads/downloads_api.h
+index 15a71156c3..ee37992224 100644
+--- a/chrome/browser/extensions/api/downloads/downloads_api.h
++++ b/chrome/browser/extensions/api/downloads/downloads_api.h
+@@ -12,8 +12,10 @@
+ 
+ #include "base/files/file_path.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
+ #include "base/scoped_observation.h"
+ #include "base/time/time.h"
++#include "build/build_config.h"
+ #include "chrome/browser/download/download_danger_prompt.h"
+ #include "chrome/common/extensions/api/downloads.h"
+ #include "components/download/content/public/all_download_item_notifier.h"
+@@ -26,6 +28,10 @@
+ #include "extensions/browser/warning_set.h"
+ #include "extensions/buildflags/buildflags.h"
+ 
++#if BUILDFLAG(IS_ANDROID)
++#include "extensions/browser/api/storage/storage_frontend.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ class DownloadFileIconExtractor;
+@@ -410,6 +416,13 @@ class ExtensionDownloadsEventRouter
+                      Event::WillDispatchCallback will_dispatch_callback,
+                      base::Value json_arg);
+ 
++#if BUILDFLAG(IS_ANDROID)
++  void MaybeDispatchOnCreatedToTitanium(scoped_refptr<const Extension> extension,
++                                        base::DictValue json_item);
++  void OnTitaniumSettingsLoaded(base::DictValue json_item,
++                                StorageFrontend::GetResult result);
++#endif
++
+   // extensions::ExtensionRegistryObserver.
+   void OnExtensionUnloaded(content::BrowserContext* browser_context,
+                            const extensions::Extension* extension,
+@@ -427,6 +440,10 @@ class ExtensionDownloadsEventRouter
+   base::ScopedObservation<extensions::ExtensionRegistry,
+                           extensions::ExtensionRegistryObserver>
+       extension_registry_observation_{this};
++
++#if BUILDFLAG(IS_ANDROID)
++  base::WeakPtrFactory<ExtensionDownloadsEventRouter> weak_ptr_factory_{this};
++#endif
+ };
+ 
+ }  // namespace extensions
+-- 
+2.56.1
+

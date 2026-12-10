@@ -522,3 +522,42 @@ Phase 5A와 함께 `./dev.sh run --device "$SERIAL"`로 설치한 뒤 시크릿 
 3. **설정 UI 및 사용자 지정 SAF 폴더**: `설정 > 다운로드`에서 `다운로드 위치`가 `내부 저장소/Download`로 표시되는지 확인하고, `사용자 지정 폴더`를 선택해 `ACTION_OPEN_DOCUMENT_TREE`로 임의 폴더 지정 → 앱 재시작 후 다운로드 저장 → Android 파일 관리자에서 폴더 권한 해제/이동 후 무음 폴백 없이 오류 안내가 뜨는지 확인한다.
 4. **앱 전용 폴더 및 매번 묻기**: `앱 전용 다운로드 폴더` 저장 및 다운로드 내역에서 열기(`FileProvider`)를 확인하고, `파일을 저장할 위치 확인` 스위치를 켠 뒤 `다른 위치에서 선택…`(`ACTION_CREATE_DOCUMENT`) 저장을 확인한다.
 5. **회귀 확인**: 기존 주소창, 하단 툴바, 혼합 모드 전환, `./dev.sh test-privacy --device "$SERIAL"` 저장소 격리 시험에 이상이 없는지 확인한다.
+
+## Phase 5C.1 실기기 진단 및 Titanium 확장 다운로드 가드
+
+Galaxy 실기기(`SM-S948N`, ADB 시리얼 `R5KL60EA60Z`, Android 17 / API 37)에 설치된 `io.github.unemployed_union.yeongdubrowser`(`versionName=158.0.8127.107.1`, `versionCode=812710874`, `targetSdk=36`)에서 SHA-256 일치(`2ebbca03f2e46539d3ed3f3e18db16a2365c7edf173c72018f363fd90195871b`)를 확인한 뒤 실시간 logcat과 MediaStore·파일 체크섬을 대조해 근본 원인을 특정했다.
+
+- **실제 최초 실패 지점**: 내장 Titanium 확장(`jlbggdgofbcndkkdimpeccablefilpkm`, `titanium.crx`)의 `Redirect downloads` 설정이 켜진 상태에서 `packageName`이 비어 있거나 미설치 패키지일 때도 `chrome.downloads.onCreated` 리스너가 먼저 `await cancelAndErase(item.id)`를 호출해 Chromium 다운로드를 취소·삭제했다(`logcat`: `"[Titanium] redirecting download ..."` → `"[Titanium] no package configured for custom manager; ignoring"`). 외부 취소가 다운로드 위치 선택 창(`다운로드 위치 선택`) 표시 직후 발생하면 `DownloadDialogBridge`가 대화상자를 닫지 않아 이후 다운로드가 `DUPLICATE_DIALOG` 상태로 막히는 부작용도 함께 발생했다.
+- **Phase 5C 엔진 검증(확장 가로채기 비활성·blob 상태)**: 확장 리디렉션을 끈 뒤 공용 `Download`(TXT 228B, PNG 69B, PDF 45B, ZIP 133B, 한글 파일명 `테스트_파일.txt` 50B, Blob 34B), 사용자 지정 SAF(`/sdcard/Documents/YeongduDLTest/test_small.txt`), 앱 전용 폴더(`PrivateDownloads`), `ACTION_CREATE_DOCUMENT`, 시크릿 MediaStore URL 차단(`download_uri=NULL`, `referer_uri=NULL`) 모두 SHA-256 일치로 정상 저장됨을 실기기에서 확인했다.
+- **`0022` 보완 및 신규 `0023-download-titanium-extension-guard-and-dialog-fix.patch`**:
+  - `0022`(`DownloadLocationPreference.java`): `사용자 지정 폴더 (<이름>) <이름>` 중복 요약을 제거했다.
+  - `0023`: Android에서 `ExtensionDownloadsEventRouter::OnDownloadCreated()`가 Titanium 확장으로 `downloads.onCreated`를 보낼 때 `StorageFrontend`로 `enabled`와 `packageName`을 조회하고, `DownloadDialogBridge::IsPackageInstalled()`(`PackageUtils.isPackageInstalled()`)로 대상 패키지 설치 여부를 확인한 경우에만 이벤트를 전달한다(미설정·미설치 시 경고 로그만 남기고 Chromium 다운로드 유지). 또한 `DownloadDialogBridge`가 `DownloadItem::Observer`를 구현해 다운로드가 외부에서 취소·파기되면 표시 중이던 위치 선택 대화상자를 자동으로 닫는다.
+- **회귀 테스트 도구**: `./dev.sh test-download`([download_test.py](../dev/download_test.py))를 추가해 `--device SERIAL --auto` 또는 대화형 모드로 파일 크기·SHA-256·MediaStore 상태를 점검할 수 있게 했다.
+
+### 검증 현황 (Phase 5C.1)
+
+- **검증 완료(패치·구성·도구)**: `./dev.sh update --local` 23개 패치 통과, `./dev.sh patch` 연속 2회 멱등 적용(개인 스택 HEAD `33b858c85f1ac6c87aadf0e2a190b83a249d09b6`), `gn gen`(`100585` 타깃), `gn check`(`//chrome/browser/download/android:java`, `//chrome/browser/download:*`, `//chrome/browser/extensions:*`) 모두 `Header dependency check OK`, Java/권한/레시피 불변 감사, `py_compile`/`bash -n`/`./dev.sh test-download --help` 통과
+- **미검증(재빌드·재설치 후 확인 필요)**: `0023` 및 `0022` 보완이 포함된 APK 증분 컴파일(`autoninja`)·서명·실기기 설치 후 동작(Titanium `Redirect downloads`가 켜지고 패키지 미지정/미설치인 상태에서 일반·시크릿 다운로드 유지, 유효한 외부 다운로더 패키지 연동 유지, `./dev.sh test-download --device R5KL60EA60Z --auto` 재검증)
+
+## Phase 5D — 하단 툴바 메뉴 바로가기 버튼 추가 및 커스터마이징
+
+App Menu 주요 항목을 `설정 > 디자인 > 하단 툴바 맞춤설정`(`BottomBarSettingsFragment`)에서 하단 툴바 버튼으로 직접 추가·숨김·순서 변경할 수 있도록 **`0024-bottombar-menu-shortcut-buttons.patch`**를 추가했다. 기본 5버튼 배치(`뒤로 · 앞으로 · 홈 · 탭 전환 · 메뉴`)와 기존 사용자의 저장된 `BOTTOM_BAR_BUTTON_ORDER`는 변경하지 않는다.
+
+- **아키텍처**:
+  - `ActionId`(`7`~`25`)·`ActionUtils`·`BottomBarConfigUtils`(`MENU_SHORTCUT_BUTTONS`, `ALL_CUSTOMIZABLE_BUTTONS`)에 19개 메뉴 바로가기 액션을 등록했다.
+  - `bottom_bar_layout.xml`과 `BottomBarProperties`에 19개 슬롯을 정적 복제하지 않고, `BottomBarView.getOrCreateDynamicContainer(@ActionId)`가 `bottom_bar_generic_template` 기반 `BottomBarButtonContainer`를 동적 생성해 리플·틴트·48dp/56dp 동적 패딩·터치 델리게이트·`applyButtonOrder()` 정렬을 그대로 재사용하도록 구성했다.
+  - `BottomBarButtonManager`는 `visibilityPropertyKey`가 `null`인 동적 바로가기 액션의 가시성을 컨테이너 뷰에 직접 반영한다.
+  - `ToolbarManager`는 `initBottomBarMenuShortcutActions()` 및 `updateBottomBarMenuShortcutButtons()`를 통해 `MenuOrKeyboardActionController.onMenuOrKeyboardAction(id, true)`(또는 새로고침/중지 `mToolbarTabController.stopOrReloadCurrentTab()`, 확장 프로그램 팝업/관리 분기)와 탭·프로필·북마크·로딩 상태별 아이콘/레이블/활성화 상태를 실시간 동기화한다.
+- **지원 19개 메뉴 바로가기**: `새 시크릿 탭`, `다른 모드에서 열기`, `새로고침/중지`, `이 페이지 북마크`, `북마크`, `방문 기록`, `다운로드`, `최근 탭`, `확장 프로그램`, `공유`, `페이지에서 찾기`, `번역`, `데스크톱 사이트`, `확대/축소`, `인터넷 사용 기록 삭제`, `앱 설치`, `다크 테마`, `인쇄`, `설정`
+- **문자열**: `android_chrome_ext_strings.grdp`에 `IDS_BOTTOM_BAR_BUTTON_OPEN_IN_OTHER_MODE`(`Open in other mode`), `android_chrome_strings_ko.xtb`에 GRIT ID `1469467797316588455`(`다른 모드에서 열기`)를 추가했다.
+
+### 검증 현황 (Phase 5D)
+
+- **검증 완료(패치·구성·리소스 생성·정적 감사)**:
+  - `./dev.sh update --local`: 24개 패치 전체 통과(Titanium `2efde655fdd50b23fee47e2dfb73ddac9f9a44e9`, exit 0)
+  - `./dev.sh patch` 연속 2회: 멱등 적용 통과(개인 스택 HEAD `e70094edfd71ef39af4b2128b6fb564cb1b1ad2`, exit 0)
+  - `gn gen --root=.titanium-dev/src .titanium-dev/src/out/TitaniumDevARM64`: `100585` 타깃 생성 통과
+  - `gn check` (`//chrome/browser/ui/android/actions:java`, `//chrome/browser/ui/android/bottombar:config_java`, `//chrome/browser/ui/android/bottombar:java`, `//chrome/android:chrome_java`): 4개 타깃 모두 `Header dependency check OK`
+  - 단독 GRIT 생성(`ui_strings_grd__grit_grit`): `ui_strings_grd.resources.zip` 내 `values`/`values-ko`에 `bottom_bar_button_open_in_other_mode` 생성 확인 및 `android_chrome_strings_ko.xtb` 중복 ID 0건 확인(`total=2187`, `unique=2187`)
+  - 수정 Java 파일 10개 미사용 import 스캔(0건) 및 레시피 불변 파일(`dev/versions.env`, `args.gn`, `patch.sh`, `common.sh`, `build.sh`, `.gclient`, `extensions/`) 무변경 확인
+- **미검증(사용자 빌드·실기기 테스트 필요)**: `autoninja` 전체 증분 컴파일(`chrome_public_apk`), APK 서명, Galaxy 실기기(`SM-S948N`, `R5KL60EA60Z`)에서의 UI 배치·아이콘/리플·각 메뉴 동작 및 일반/시크릿 모드 전환 시 활성화 상태 검증

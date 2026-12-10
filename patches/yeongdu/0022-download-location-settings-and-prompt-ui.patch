@@ -443,7 +443,7 @@ index 53b09d4691..eabc351409 100644
      }
  
      /** Set the helper to access and update the default download location. */
-@@ -50,17 +52,59 @@ public class DownloadLocationPreference extends DialogPreference
+@@ -50,17 +52,58 @@ public class DownloadLocationPreference extends DialogPreference
          mAdapter.update();
      }
  
@@ -479,13 +479,12 @@ index 53b09d4691..eabc351409 100644
 +                    getContext().getString(R.string.download_location_public_default_path);
 +        } else if (directoryOption.type
 +                == DirectoryOption.DownloadLocationDirectoryType.CUSTOM_SAF) {
-+            String folderName = CustomDownloadLocationUtils.getCustomTreeDisplayName(getContext());
 +            if (!CustomDownloadLocationUtils.hasValidCustomTreeAccess()) {
 +                displayLocation =
 +                        getContext()
 +                                .getString(R.string.download_location_custom_folder_unavailable);
-+            } else if (folderName != null) {
-+                displayLocation = folderName;
++            } else {
++                displayLocation = "";
 +            }
 +        } else if (directoryOption.type
 +                == DirectoryOption.DownloadLocationDirectoryType.APP_PRIVATE) {
