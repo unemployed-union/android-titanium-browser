@@ -220,7 +220,7 @@ index d909435b47..c388b18776 100644
 +                ActionId.RELOAD_PAGE,
 +                v -> {
 +                    endFuseboxInput();
-+                    mToolbarTabController.stopOrReloadCurrentTab();
++                    mToolbarTabController.stopOrReloadCurrentTab(/* ignoreCache= */ false);
 +                    updateBottomBarMenuShortcutButtons();
 +                });
 +
@@ -533,7 +533,7 @@ index 33a65e85fe..5920925564 100644
          public final PropertyModelChangeProcessor.ViewBinder<PropertyModel, View, PropertyKey>
                  binder;
 -        public final PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey;
-+        public final @Nullable PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey;
++        public final PropertyModel.@Nullable WritableBooleanPropertyKey visibilityPropertyKey;
          public final boolean initiallyVisible;
  
          /**
@@ -552,7 +552,7 @@ index 33a65e85fe..5920925564 100644
                  BottomBarButtonContainer container,
                  PropertyModelChangeProcessor.ViewBinder<PropertyModel, View, PropertyKey> binder,
 -                PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey,
-+                @Nullable PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey,
++                PropertyModel.@Nullable WritableBooleanPropertyKey visibilityPropertyKey,
                  boolean initiallyVisible) {
              this.actionId = actionId;
              this.container = container;
@@ -561,7 +561,7 @@ index 33a65e85fe..5920925564 100644
          private final Callback<@Nullable PropertyModel> mObserver;
          private final @ButtonPosition int mPosition;
 -        private final PropertyModel.WritableBooleanPropertyKey mVisibilityPropertyKey;
-+        private final @Nullable PropertyModel.WritableBooleanPropertyKey mVisibilityPropertyKey;
++        private final PropertyModel.@Nullable WritableBooleanPropertyKey mVisibilityPropertyKey;
  
          private @Nullable PropertyModel mModel;
          private @Nullable PropertyModelChangeProcessor<PropertyModel, View, PropertyKey> mMcp;
@@ -580,7 +580,7 @@ index 33a65e85fe..5920925564 100644
                  Callback<@Nullable PropertyModel> observer,
                  @ButtonPosition int position,
 -                PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey,
-+                @Nullable PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey,
++                PropertyModel.@Nullable WritableBooleanPropertyKey visibilityPropertyKey,
                  boolean initiallyVisible) {
              mContainer = container;
              mBinder = binder;
@@ -589,7 +589,7 @@ index 33a65e85fe..5920925564 100644
              PropertyModelChangeProcessor.ViewBinder<PropertyModel, View, PropertyKey> binder,
              @ButtonPosition int position,
 -            PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey,
-+            @Nullable PropertyModel.WritableBooleanPropertyKey visibilityPropertyKey,
++            PropertyModel.@Nullable WritableBooleanPropertyKey visibilityPropertyKey,
              boolean initiallyVisible) {
          assert mButtons.indexOfKey(actionId) < 0 : "Action already registered: " + actionId;
  
