@@ -1,22 +1,29 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: yeongdu <yeongdu@users.noreply.github.com>
-Date: Thu, 10 Dec 2026 22:12:29 +0900
+Date: Fri, 11 Dec 2026 00:59:44 +0900
 Subject: [PATCH] Add customizable App Menu shortcut buttons to bottom toolbar
 
 ---
- .../settings/BottomBarSettingsFragment.java   |  38 ++++
- .../browser/toolbar/ToolbarManager.java       | 192 ++++++++++++++++++
- .../chrome/browser/ui/actions/ActionId.java   |  38 ++++
- .../browser/ui/actions/ActionUtils.java       |  81 ++++++++
- .../bottombar/BottomBarButtonContainer.java   |   2 +-
- .../ui/bottombar/BottomBarButtonManager.java  |  30 ++-
- .../ui/bottombar/BottomBarConfigUtils.java    |  64 +++++-
- .../ui/bottombar/BottomBarCoordinator.java    |  13 ++
- .../ui/bottombar/BottomBarMediator.java       |  49 +++++
- .../browser/ui/bottombar/BottomBarView.java   |  78 ++++++-
- .../android_chrome_strings_ko.xtb             |   1 +
- .../strings/android_chrome_ext_strings.grdp   |   3 +
- 12 files changed, 568 insertions(+), 21 deletions(-)
+ .../settings/BottomBarSettingsFragment.java        |   38 ++++
+ .../chrome/browser/toolbar/ToolbarManager.java     |  207 ++++++++++++++++++++
+ .../chrome/browser/ui/actions/ActionId.java        |   38 ++++
+ .../chrome/browser/ui/actions/ActionUtils.java     |   81 ++++++++
+ .../ui/bottombar/BottomBarButtonContainer.java     |    2
+ .../ui/bottombar/BottomBarButtonManager.java       |   30 ++-
+ .../browser/ui/bottombar/BottomBarConfigUtils.java |   64 +++++-
+ .../browser/ui/bottombar/BottomBarCoordinator.java |   13 +
+ .../browser/ui/bottombar/BottomBarMediator.java    |   49 +++++
+ .../chrome/browser/ui/bottombar/BottomBarView.java |   78 +++++++-
+ .../res/layout/extensions_toolbar_container.xml    |    1
+ .../translations/android_chrome_strings_ko.xtb     |    1
+ .../extensions/ExtensionsMenuCoordinator.java      |   60 ++++--
+ .../extensions/ExtensionsMenuCoordinatorTest.java  |   23 ++
+ .../extensions/ExtensionsToolbarCoordinator.java   |    7 +
+ .../ExtensionsToolbarCoordinatorImpl.java          |   42 ++--
+ .../top/OptionalBrowsingModeButtonController.java  |   22 ++
+ .../OptionalBrowsingModeButtonControllerTest.java  |   54 +++++
+ .../strings/android_chrome_ext_strings.grdp        |    3
+ 19 files changed, 747 insertions(+), 66 deletions(-)
 
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/appearance/settings/BottomBarSettingsFragment.java b/chrome/android/java/src/org/chromium/chrome/browser/appearance/settings/BottomBarSettingsFragment.java
 index ce411dcf24..ac88abad9c 100644
@@ -68,10 +75,10 @@ index ce411dcf24..ac88abad9c 100644
                  return R.string.bottom_bar_customize_title;
          }
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
-index d909435b47..c388b18776 100644
+index cd46d8e12e..7197ca868e 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
-@@ -24,6 +24,7 @@ import android.transition.ChangeBounds;
+@@ -24,6 +24,7 @@
  import android.transition.ChangeTransform;
  import android.transition.Fade;
  import android.transition.Transition;
@@ -79,9 +86,9 @@ index d909435b47..c388b18776 100644
  import android.view.Gravity;
  import android.view.MotionEvent;
  import android.view.View;
-@@ -35,7 +36,9 @@ import android.view.ViewGroup;
+@@ -35,7 +36,9 @@
  import android.view.ViewStub;
- 
+
  import androidx.activity.BackEventCompat;
 +import androidx.annotation.DrawableRes;
  import androidx.annotation.IdRes;
@@ -89,7 +96,7 @@ index d909435b47..c388b18776 100644
  import androidx.annotation.VisibleForTesting;
  import androidx.appcompat.app.AppCompatActivity;
  import androidx.coordinatorlayout.widget.CoordinatorLayout;
-@@ -117,6 +120,7 @@ import org.chromium.chrome.browser.homepage.HomepageManager.HomepageStateListene
+@@ -116,6 +119,7 @@
  import org.chromium.chrome.browser.homepage.HomepagePolicyManager;
  import org.chromium.chrome.browser.hub.HubExitNavigationHelper;
  import org.chromium.chrome.browser.hub.HubManager;
@@ -97,15 +104,15 @@ index d909435b47..c388b18776 100644
  import org.chromium.chrome.browser.keyboard_accessory.ManualFillingComponent;
  import org.chromium.chrome.browser.keyboard_accessory.ManualFillingComponentSupplier;
  import org.chromium.chrome.browser.layouts.LayoutStateProvider;
-@@ -158,6 +162,7 @@ import org.chromium.chrome.browser.profiles.Profile;
- import org.chromium.chrome.browser.readaloud.ReadAloudController;
+@@ -159,6 +163,7 @@
+ import org.chromium.chrome.browser.reader_mode.ReaderModeTabUtils;
  import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
  import org.chromium.chrome.browser.share.ShareDelegate;
 +import org.chromium.chrome.browser.share.ShareUtils;
  import org.chromium.chrome.browser.share.send_tab_to_self.SendTabToSelfAndroidBridge;
  import org.chromium.chrome.browser.share.send_tab_to_self.SendTabToSelfCoordinator;
  import org.chromium.chrome.browser.share.send_tab_to_self.ShareEntryPoint;
-@@ -225,9 +230,11 @@ import org.chromium.chrome.browser.toolbar.top.TopToolbarCoordinator;
+@@ -229,9 +234,11 @@
  import org.chromium.chrome.browser.toolbar.top.ViewShiftingActionBarDelegate;
  import org.chromium.chrome.browser.toolbar.top.tab_strip.TabStripTransitionCoordinator;
  import org.chromium.chrome.browser.toolbar.top.tab_strip.TabStripTransitionCoordinator.TabStripTransitionDelegate;
@@ -117,7 +124,7 @@ index d909435b47..c388b18776 100644
  import org.chromium.chrome.browser.ui.actions.appmenu.MenuButtonState;
  import org.chromium.chrome.browser.ui.actions.glic.GlicActionCoordinator;
  import org.chromium.chrome.browser.ui.actions.tabswitcher.TabSwitcherActionProvider;
-@@ -259,6 +266,7 @@ import org.chromium.chrome.browser.util.BrowserUiUtils;
+@@ -262,6 +269,7 @@
  import org.chromium.chrome.browser.util.BrowserUiUtils.ModuleTypeOnStartAndNtp;
  import org.chromium.chrome.browser.webapps.WebappRegistry;
  import org.chromium.components.browser_ui.accessibility.PageZoomManager;
@@ -125,7 +132,7 @@ index d909435b47..c388b18776 100644
  import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
  import org.chromium.components.browser_ui.bottomsheet.BottomSheetControllerProvider;
  import org.chromium.components.browser_ui.desktop_windowing.DesktopWindowStateManager;
-@@ -266,6 +274,7 @@ import org.chromium.components.browser_ui.device_lock.DeviceLockActivityLauncher
+@@ -269,6 +277,7 @@
  import org.chromium.components.browser_ui.device_lock.DeviceLockActivityLauncherSupplier;
  import org.chromium.components.browser_ui.styles.ChromeColors;
  import org.chromium.components.browser_ui.styles.IncognitoColors;
@@ -133,7 +140,7 @@ index d909435b47..c388b18776 100644
  import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
  import org.chromium.components.browser_ui.widget.gesture.BackPressHandler.BackPressResult;
  import org.chromium.components.browser_ui.widget.scrim.ScrimManager;
-@@ -467,6 +476,8 @@ public class ToolbarManager
+@@ -471,6 +480,8 @@
      private @Nullable PropertyModel mBottomBarForwardModel;
      private @Nullable Callback<View> mBottomBarBackCallback;
      private @Nullable Callback<View> mBottomBarForwardCallback;
@@ -142,42 +149,60 @@ index d909435b47..c388b18776 100644
      private @Nullable ExtensionsToolbarCoordinator mExtensionsToolbarCoordinator;
      private @Nullable ChromeAndroidTaskFeatureKey mExtensionsToolbarFeatureKey;
      private @Nullable Profile mExtensionsToolbarProfile;
-@@ -2823,6 +2834,7 @@ public class ToolbarManager
+@@ -2685,6 +2696,9 @@
+
+     private void onBottomBarOrderChanged(SharedPreferences prefs, @Nullable String key) {
+         if (mIsDestroyed || !BOTTOM_BAR_BUTTON_ORDER.equals(key)) return;
++        if (mExtensionsToolbarCoordinator != null) {
++            mExtensionsToolbarCoordinator.setMenuButtonSuppressed(hasBottomBarExtensionsButton());
++        }
+         mToolbar.updateButtonVisibility();
+         if (mLocationBar instanceof LocationBarCoordinator coordinator) {
+             coordinator.updateButtonVisibility();
+@@ -2824,6 +2838,7 @@
                          };
              }
              updateBottomBarNavigationButtons();
 +            initBottomBarMenuShortcutActions();
- 
+
              PropertyModel newTabModel = mActionRegistry.get(ActionId.NEW_TAB).get();
              assert newTabModel != null : "NEW_TAB action should be registered";
-@@ -3760,6 +3772,7 @@ public class ToolbarManager
+@@ -3759,6 +3774,7 @@
          boolean editingAllowed =
                  currentTab == null || bridge == null || bridge.isEditBookmarksEnabled();
          mToolbar.updateBookmarkButton(isBookmarked, editingAllowed);
 +        updateBottomBarMenuShortcutButtons();
      }
- 
+
      private void updateReloadState(boolean tabCrashed) {
-@@ -3769,6 +3782,7 @@ public class ToolbarManager
+@@ -3768,6 +3784,7 @@
              isLoading = (currentTab != null && currentTab.isLoading()) || !mInitializedWithNative;
          }
          mMenuButtonCoordinator.updateReloadingState(isLoading);
 +        updateBottomBarMenuShortcutButtons();
      }
- 
+
      /** Triggered when the selected tab has changed. */
-@@ -3827,6 +3841,7 @@ public class ToolbarManager
+@@ -3825,6 +3842,7 @@
      private void onTabOrModelChanged() {
          mToolbar.onTabOrModelChanged();
          updateBottomBarNavigationButtons();
 +        updateBottomBarMenuShortcutButtons();
          checkIfNtpLoaded();
      }
- 
-@@ -4146,6 +4161,183 @@ public class ToolbarManager
+
+@@ -3926,6 +3944,7 @@
+                                                 this::enterDraftingNoFocusOrEndInput,
+                                                 /* isWebApp= */ false));
+         if (coordinator != null) {
++            coordinator.setMenuButtonSuppressed(hasBottomBarExtensionsButton());
+             mExtensionsToolbarCoordinator = coordinator;
+             mExtensionsToolbarFeatureKey = featureKey;
+             mExtensionsToolbarProfile = targetProfile;
+@@ -4144,6 +4163,194 @@
          }
      }
- 
+
 +    private static final class MenuShortcutSpec {
 +        final @ActionId int actionId;
 +        final @IdRes int menuId;
@@ -224,15 +249,26 @@ index d909435b47..c388b18776 100644
 +                    updateBottomBarMenuShortcutButtons();
 +                });
 +
-+        registerBottomBarMenuCallback(
-+                ActionId.EXTENSIONS,
-+                v ->
-+                        dispatchBottomBarMenuAction(
-+                                mExtensionsToolbarCoordinator != null
-+                                        ? R.id.extensions_menu_menu_id
-+                                        : R.id.manage_extensions_menu_id));
++        registerBottomBarMenuCallback(ActionId.EXTENSIONS, this::openBottomBarExtensionsMenu);
 +
 +        updateBottomBarMenuShortcutButtons();
++    }
++
++    private boolean hasBottomBarExtensionsButton() {
++        return mBottomBarHostManager != null
++                && BottomBarConfigUtils.getConfiguredButtons()
++                        .contains(BottomBarConfigUtils.BUTTON_EXTENSIONS);
++    }
++
++    private void openBottomBarExtensionsMenu(View anchor) {
++        ExtensionsToolbarCoordinator coordinator = mExtensionsToolbarCoordinator;
++        if (coordinator == null) {
++            dispatchBottomBarMenuAction(R.id.manage_extensions_menu_id);
++            return;
++        }
++        endFuseboxInput();
++        coordinator.showExtensionsMenu(anchor);
++        RecordUserAction.record("MobileMenuExtensionsMenu");
 +    }
 +
 +    private void registerBottomBarMenuCallback(@ActionId int actionId, Callback<View> callback) {
@@ -357,7 +393,7 @@ index d909435b47..c388b18776 100644
 +
      private void onBackForwardTransitionAnimationChange() {
          Tab tab = mActivityTabProvider.get();
-         final boolean nativeDrawsProgressBar =
+         var manager =
 diff --git a/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionId.java b/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionId.java
 index f0b85559c6..2003268642 100644
 --- a/chrome/browser/ui/android/actions/java/src/org/chromium/chrome/browser/ui/actions/ActionId.java
@@ -525,7 +561,7 @@ index 778c5b91c8..7a1d944e27 100644
      }
  
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonManager.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonManager.java
-index 33a65e85fe..5920925564 100644
+index 33a65e85fe..c72a83e0f0 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonManager.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarButtonManager.java
 @@ -66,7 +66,7 @@ public class BottomBarButtonManager implements Destroyable {
@@ -624,10 +660,10 @@ index 33a65e85fe..5920925564 100644
  
          mHasCenteredButton = balance == ButtonPosition.CENTER;
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
-index fc046e4759..5f74f5a5fe 100644
+index dc02ca2060..31c9581cf6 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarConfigUtils.java
-@@ -40,16 +40,64 @@ public class BottomBarConfigUtils {
+@@ -48,16 +48,64 @@ public class BottomBarConfigUtils {
      public static final String BUTTON_TAB_SWITCHER = "tab_switcher";
      public static final String BUTTON_APP_MENU = "app_menu";
      public static final String BUTTON_NEW_TAB = "new_tab";
@@ -701,10 +737,10 @@ index fc046e4759..5f74f5a5fe 100644
      public static final List<String> DEFAULT_BUTTON_ORDER =
              Collections.unmodifiableList(
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
-index d5c5806979..00009752c3 100644
+index b2ca1c5fbf..9480a0efe3 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
-@@ -232,6 +232,19 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
+@@ -225,6 +225,19 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
                              /* initiallyVisible= */ true));
          }
  
@@ -725,10 +761,10 @@ index d5c5806979..00009752c3 100644
      }
  
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
-index f75048366b..55c0744fe1 100644
+index 35bba03c8b..540bd214d4 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
-@@ -56,6 +56,47 @@ public class BottomBarMediator
+@@ -48,6 +48,47 @@ public class BottomBarMediator
                  LayoutStateObserver,
                  SharedPreferences.OnSharedPreferenceChangeListener,
                  Destroyable {
@@ -776,7 +812,7 @@ index f75048366b..55c0744fe1 100644
      /** Delegate for compositor-level visibility changes. */
      public interface VisibilityDelegate {
          /**
-@@ -504,6 +545,9 @@ public class BottomBarMediator
+@@ -484,6 +525,9 @@ public class BottomBarMediator
              setButtonVisibility(
                      ActionId.APP_MENU, keys.contains(BottomBarConfigUtils.BUTTON_APP_MENU));
          }
@@ -786,7 +822,7 @@ index f75048366b..55c0744fe1 100644
      }
  
      private static @ActionId int toActionId(String buttonKey) {
-@@ -521,6 +565,11 @@ public class BottomBarMediator
+@@ -501,6 +545,11 @@ public class BottomBarMediator
              case BottomBarConfigUtils.BUTTON_NEW_TAB:
                  return ActionId.NEW_TAB;
              default:
@@ -799,7 +835,7 @@ index f75048366b..55c0744fe1 100644
          }
      }
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
-index 27e7b7ebd3..a231a017e5 100644
+index 33950f894b..bbf5350304 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
 @@ -14,9 +14,13 @@ import android.graphics.drawable.Drawable;
@@ -825,7 +861,7 @@ index 27e7b7ebd3..a231a017e5 100644
      private View mNewTabButton;
      private LayerDrawable mNewTabBackground;
      private RippleDrawable mNewTabRippleBackground;
-@@ -167,6 +173,9 @@ public class BottomBarView extends LinearLayout {
+@@ -178,6 +184,9 @@ public class BottomBarView extends LinearLayout {
          for (BottomBarButtonContainer container : mOtherContainers) {
              container.setTargetPaddings(hPad, 0, 0);
          }
@@ -835,7 +871,7 @@ index 27e7b7ebd3..a231a017e5 100644
      }
  
      private void updateDrawableLayerInsets() {
-@@ -177,6 +186,9 @@ public class BottomBarView extends LinearLayout {
+@@ -188,6 +197,9 @@ public class BottomBarView extends LinearLayout {
                  applyVerticalLayerInset(ripple);
              }
          }
@@ -845,7 +881,7 @@ index 27e7b7ebd3..a231a017e5 100644
      }
  
      private void applyVerticalLayerInset(LayerDrawable drawable) {
-@@ -228,6 +240,9 @@ public class BottomBarView extends LinearLayout {
+@@ -239,6 +251,9 @@ public class BottomBarView extends LinearLayout {
                  ripple.setColor(mCachedOtherRipplesColorStateList);
              }
          }
@@ -855,7 +891,7 @@ index 27e7b7ebd3..a231a017e5 100644
          mNewTabRippleNoBackground.setColor(mCachedOtherRipplesColorStateList);
      }
  
-@@ -254,6 +269,9 @@ public class BottomBarView extends LinearLayout {
+@@ -265,6 +280,9 @@ public class BottomBarView extends LinearLayout {
          mNewTabContainer.setColorScheme(mCachedIconTint, scheme);
          mTabSwitcherContainer.setColorScheme(mCachedIconTint, scheme);
          mAppMenuContainer.setColorScheme(mCachedIconTint, scheme);
@@ -865,7 +901,7 @@ index 27e7b7ebd3..a231a017e5 100644
      }
  
      /** Resets the view colors to its configured {@link BrandedColorScheme}. */
-@@ -311,11 +329,22 @@ public class BottomBarView extends LinearLayout {
+@@ -322,11 +340,22 @@ public class BottomBarView extends LinearLayout {
              for (int i = 0; i < mOtherContainers.length; i++) {
                  mOtherRipples[i] = BottomBarUtils.createHoverableRipple(context, colorScheme);
              }
@@ -888,7 +924,7 @@ index 27e7b7ebd3..a231a017e5 100644
              setNewTabButtonBackground(mNewTabRippleNoBackground);
          }
  
-@@ -328,6 +357,9 @@ public class BottomBarView extends LinearLayout {
+@@ -339,6 +368,9 @@ public class BottomBarView extends LinearLayout {
          mNewTabContainer.setColorScheme(tint, colorScheme);
          mTabSwitcherContainer.setColorScheme(tint, colorScheme);
          mAppMenuContainer.setColorScheme(tint, colorScheme);
@@ -898,7 +934,7 @@ index 27e7b7ebd3..a231a017e5 100644
      }
  
      public void setNewTabBackgroundVisible(boolean visible) {
-@@ -386,6 +418,9 @@ public class BottomBarView extends LinearLayout {
+@@ -397,6 +429,9 @@ public class BottomBarView extends LinearLayout {
          desired.add(mAppMenuContainer);
          desired.add(mNewTabContainer);
          desired.add(mExtraContainer);
@@ -908,7 +944,7 @@ index 27e7b7ebd3..a231a017e5 100644
  
          List<BottomBarButtonContainer> targetOrder = new ArrayList<>(desired);
          if (getChildCount() == targetOrder.size()) {
-@@ -417,6 +452,47 @@ public class BottomBarView extends LinearLayout {
+@@ -428,6 +463,47 @@ public class BottomBarView extends LinearLayout {
          }
      }
  
@@ -956,7 +992,7 @@ index 27e7b7ebd3..a231a017e5 100644
      @Nullable BottomBarButtonContainer getContainerForAction(@ActionId int actionId) {
          switch (actionId) {
              case ActionId.BACK_BUTTON:
-@@ -434,7 +510,7 @@ public class BottomBarView extends LinearLayout {
+@@ -445,7 +521,7 @@ public class BottomBarView extends LinearLayout {
              case ActionId.APP_MENU:
                  return mAppMenuContainer;
              default:
@@ -965,22 +1001,438 @@ index 27e7b7ebd3..a231a017e5 100644
          }
      }
  
+diff --git a/chrome/browser/ui/android/extensions/java/res/layout/extensions_toolbar_container.xml b/chrome/browser/ui/android/extensions/java/res/layout/extensions_toolbar_container.xml
+index 8ddbb30f72..3125b04947 100644
+--- a/chrome/browser/ui/android/extensions/java/res/layout/extensions_toolbar_container.xml
++++ b/chrome/browser/ui/android/extensions/java/res/layout/extensions_toolbar_container.xml
+@@ -36,6 +36,7 @@
+
+     <org.chromium.ui.listmenu.ListMenuButton
+         android:id="@+id/extensions_menu_button"
++        android:visibility="gone"
+         android:layout_height="match_parent"
+         android:layout_width="@dimen/toolbar_button_width"
+         android:src="@drawable/chrome_extension"
 diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
-index afcfd54a3b..82d943539d 100644
+index dbf643282a..223cf6c2b8 100644
 --- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
 +++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
-@@ -2196,4 +2196,5 @@
+@@ -2231,4 +2231,5 @@
  <translation id="7685188267950273125">앱 전용 다운로드 폴더</translation>
  <translation id="3904896371629582367">앱 전용 저장소 내부에 저장</translation>
  <translation id="1177267558686997591">다른 위치에 저장…</translation>
 +<translation id="1469467797316588455">다른 모드에서 열기</translation>
  </translationbundle>
 \ No newline at end of file
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuCoordinator.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuCoordinator.java
+index 3452712141..f14ac7ba17 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuCoordinator.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuCoordinator.java
+@@ -108,6 +108,7 @@
+     @Nullable @VisibleForTesting ExtensionsMenuMediator mMediator;
+     private long mLastDismissalTimeMs;
+     private boolean mIsMenuOpen;
++    private @Nullable View mMenuAnchor;
+     private final boolean mIsWebApp;
+     private final Runnable mClearOmniboxFocus;
+
+@@ -188,26 +189,14 @@
+
+                     @Override
+                     public RectProvider getRectProvider(View listMenuHostingView) {
+-                        return MenuBuilderHelper.getRectProvider(mExtensionsMenuButton);
++                        View anchor = mMenuAnchor;
++                        return MenuBuilderHelper.getRectProvider(
++                                anchor != null ? anchor : listMenuHostingView);
+                     }
+                 },
+                 /* overrideOnClickListener= */ true);
+
+-        // Menu mediator is created when menu is triggered.
+-        mExtensionsMenuButton.setOnClickListener(
+-                (view) -> {
+-                    // Ignore clicks triggered by the touch-up of the gesture that just dismissed
+-                    // the menu.
+-                    if (mLastDismissalTimeMs != 0
+-                            && TimeUtils.elapsedRealtimeMillis() - mLastDismissalTimeMs
+-                                    < CLICK_TO_DISMISS_THRESHOLD_MS) {
+-                        return;
+-                    }
+-                    mClearOmniboxFocus.run();
+-                    TrackerFactory.getTrackerForProfile(mProfile)
+-                            .notifyEvent(EventConstants.EXTENSIONS_MENU_BUTTON_CLICKED);
+-                    createMediator();
+-                });
++        mExtensionsMenuButton.setOnClickListener(this::showMenu);
+
+         mExtensionsMenuButton.addPopupListener(
+                 new PopupMenuShownListener() {
+@@ -220,7 +209,7 @@
+                     public void onPopupMenuDismissed() {
+                         mIsMenuOpen = false;
+                         mLastDismissalTimeMs = TimeUtils.elapsedRealtimeMillis();
+-                        mMenuButtonPinningDelegate.requestLayoutWithViewUtils();
++                        mMenuAnchor = null;
+                         destroyMediator();
+                         mExtensionModels.clear();
+                     }
+@@ -255,6 +244,21 @@
+         updateButtonState();
+
+         mModalDialogManager.addObserver(mModalDialogManagerObserver);
++    }
++
++    void showMenu(View anchor) {
++        // Ignore the touch-up of the gesture that just dismissed the menu.
++        if (mMediator != null
++                || (mLastDismissalTimeMs != 0
++                        && TimeUtils.elapsedRealtimeMillis() - mLastDismissalTimeMs
++                                < CLICK_TO_DISMISS_THRESHOLD_MS)) {
++            return;
++        }
++        mClearOmniboxFocus.run();
++        TrackerFactory.getTrackerForProfile(mProfile)
++                .notifyEvent(EventConstants.EXTENSIONS_MENU_BUTTON_CLICKED);
++        mMenuAnchor = anchor;
++        createMediator();
+     }
+
+     /**
+@@ -286,7 +290,21 @@
+                         mSitePermissionsPageModel,
+                         /* onDismissMenu= */ mExtensionsMenuButton::dismiss,
+                         /* onReady= */ () -> {
+-                            mExtensionsMenuButton.showMenu();
++                            View anchor = mMenuAnchor;
++                            if (anchor == null) return;
++                            if (anchor.isShown()) {
++                                mExtensionsMenuButton.showMenu();
++                                return;
++                            }
++
++                            // Readiness can be synchronous during mediator construction.
++                            mExtensionsMenuButton.post(
++                                    () -> {
++                                        if (mMenuAnchor != anchor) return;
++                                        mMenuAnchor = null;
++                                        destroyMediator();
++                                        mExtensionModels.clear();
++                                    });
+                         });
+     }
+
+@@ -316,6 +334,11 @@
+      */
+     public void setMenuButtonPinned(boolean pinned) {
+         mMainPageModel.set(ExtensionsMenuProperties.MENU_BUTTON_PINNED, pinned);
++    }
++
++    void setMenuButtonPinningAvailable(boolean available) {
++        mMainPageModel.set(
++                ExtensionsMenuProperties.MENU_BUTTON_PINNING_VISIBLE, available && !mIsWebApp);
+     }
+
+     /** Returns whether the extensions menu is open. */
+@@ -541,6 +564,7 @@
+     @Override
+     public void destroy() {
+         mIsMenuOpen = false;
++        mMenuAnchor = null;
+         mCurrentTabSupplier.removeObserver(mTabSupplierObserver);
+         destroyMediator();
+         mModalDialogManager.removeObserver(mModalDialogManagerObserver);
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuCoordinatorTest.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuCoordinatorTest.java
+index 6a55bfc5ab..bbd2c36c9b 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuCoordinatorTest.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuCoordinatorTest.java
+@@ -203,6 +203,29 @@
+         mExtensionsMenuCoordinator.destroy();
+     }
+
++    @Test
++    public void testShowsMenuFromExternalAnchorWithToolbarButtonGone() {
++        View anchor = (View) mExtensionsMenuButton.getParent();
++        mExtensionsMenuButton.setVisibility(View.GONE);
++        mExtensionsMenuCoordinator.setMenuButtonPinningAvailable(false);
++        PopupMenuShownListener shownListener = mock(PopupMenuShownListener.class);
++        mExtensionsMenuButton.addPopupListener(shownListener);
++
++        mExtensionsMenuCoordinator.showMenu(anchor);
++        triggerOnMediatorReady();
++
++        verify(shownListener).onPopupMenuShown();
++        assertEquals(View.GONE, mExtensionsMenuButton.getVisibility());
++        assertFalse(
++                mExtensionsMenuCoordinator
++                        .getMainPageModel()
++                        .get(ExtensionsMenuProperties.MENU_BUTTON_PINNING_VISIBLE));
++
++        mExtensionsMenuButton.dismiss();
++        assertEquals(View.GONE, mExtensionsMenuButton.getVisibility());
++        assertFalse(mExtensionsMenuCoordinator.isExtensionsMenuOpen());
++    }
++
+     /**
+      * Tests that triggering an extension action from the menu executes the action and closes the
+      * menu.
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinator.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinator.java
+index 3ba8227806..5d648c2176 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinator.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinator.java
+@@ -6,6 +6,7 @@
+
+ import android.content.Context;
+ import android.view.KeyEvent;
++import android.view.View;
+ import android.view.ViewGroup;
+ import android.view.ViewStub;
+
+@@ -135,6 +136,12 @@
+     /** Shows the extensions menu programmatically. */
+     void showExtensionsMenu();
+
++    /** Shows the extensions menu anchored to a shortcut outside the extension toolbar. */
++    void showExtensionsMenu(View anchor);
++
++    /** Suppresses the toolbar menu icon when the bottom bar provides the same menu. */
++    void setMenuButtonSuppressed(boolean suppressed);
++
+     /** Returns the {@link ToolbarWidthConsumer} for the popped out action. */
+     ToolbarWidthConsumer getPoppedOutActionWidthConsumer();
+
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinatorImpl.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinatorImpl.java
+index d995bd5d3d..6ce1877582 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinatorImpl.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinatorImpl.java
+@@ -47,7 +47,6 @@
+ import org.chromium.content_public.browser.selection.SelectionDropdownMenuDelegate;
+ import org.chromium.ui.base.ViewUtils;
+ import org.chromium.ui.base.WindowAndroid;
+-import org.chromium.ui.listmenu.ListMenuButton;
+ import org.chromium.ui.modaldialog.ModalDialogManager;
+ import org.chromium.ui.modelutil.PropertyModel;
+ import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
+@@ -67,6 +66,7 @@
+     private ExtensionActionsBridge mBridge;
+
+     private LinearLayout mContainer;
++    private View mFallbackMenuAnchor;
+     private ExtensionsToolbarBridge mExtensionsToolbarBridge;
+     private ExtensionActionListCoordinator mExtensionActionListCoordinator;
+     private ExtensionsMenuCoordinator mExtensionsMenuCoordinator;
+@@ -82,7 +82,7 @@
+             new PoppedOutActionWidthConsumer();
+
+     private boolean mCanShowMenuIcon = true;
+-    private boolean mShowExtensionsMenuPending;
++    private boolean mMenuButtonSuppressed;
+     private boolean mIsDestroyed;
+     private final ExtensionsToolbarBridge.Observer mExtensionsToolbarBridgeObserver =
+             new ExtensionsToolbarBridge.Observer() {
+@@ -129,6 +129,7 @@
+             Runnable clearOmniboxFocus,
+             boolean isWebApp) {
+         mIsWebApp = isWebApp;
++        mFallbackMenuAnchor = rootView;
+         mBridge = new ExtensionActionsBridge(task, profile);
+         mWindowAndroid = windowAndroid;
+         mProfile = profile;
+@@ -195,7 +196,6 @@
+         mPrefChangeRegistrar = PrefServiceUtil.createFor(profile);
+         mPrefChangeRegistrar.addObserver(
+                 Pref.PIN_EXTENSIONS_MENU_BUTTON, this::updateMenuButtonPinState);
+-if (!mPrefService.getBoolean(Pref.PIN_EXTENSIONS_MENU_BUTTON)) { mContainer.findViewById(R.id.extensions_menu_button).setVisibility(View.GONE); }
+         context.registerComponentCallbacks(this);
+         mWasWindowCompact =
+                 context.getResources().getConfiguration().screenWidthDp
+@@ -317,17 +317,21 @@
+
+     @Override
+     public void showExtensionsMenu() {
+-        mShowExtensionsMenuPending = true;
++        View menuButton = mContainer.findViewById(R.id.extensions_menu_button);
++        showExtensionsMenu(menuButton.isShown() ? menuButton : mFallbackMenuAnchor);
++    }
++
++    @Override
++    public void showExtensionsMenu(View anchor) {
++        mExtensionsMenuCoordinator.showMenu(anchor);
++    }
++
++    @Override
++    public void setMenuButtonSuppressed(boolean suppressed) {
++        if (mMenuButtonSuppressed == suppressed) return;
++        mMenuButtonSuppressed = suppressed;
++        mExtensionsMenuCoordinator.setMenuButtonPinningAvailable(!suppressed);
+         updateMenuIconVisibility();
+-
+-        ListMenuButton extensionsMenuButton = mContainer.findViewById(R.id.extensions_menu_button);
+-        assert extensionsMenuButton != null;
+-
+-        // Post to click after the layout pass.
+-        extensionsMenuButton.post(
+-                () -> {
+-                    extensionsMenuButton.performClick();
+-                });
+     }
+
+     private void showIphInternal() {
+@@ -488,9 +492,7 @@
+     }
+
+     private boolean shouldShowMenuIcon() {
+-        return mExtensionsMenuCoordinator.isExtensionsMenuOpen()
+-                || mShowExtensionsMenuPending
+-                || (mCanShowMenuIcon && isMenuButtonPinned());
++        return !mMenuButtonSuppressed && mCanShowMenuIcon && isMenuButtonPinned();
+     }
+
+     public class MenuButtonPinningDelegate {
+@@ -502,14 +504,6 @@
+             return ExtensionsToolbarCoordinatorImpl.this.isMenuButtonPinned();
+         }
+
+-        void requestLayoutWithViewUtils() {
+-            mShowExtensionsMenuPending = false;
+-            updateMenuIconVisibility();
+-            // Trigger layout and wait for the toolbar to provide us with width allocation.
+-            ViewUtils.requestLayout(
+-                    mContainer, "ExtensionsToolbarCoordinatorImpl.requestLayoutWithViewUtils()");
+-if (!isMenuButtonPinned()) { mContainer.findViewById(R.id.extensions_menu_button).setVisibility(View.GONE); }
+-        }
+     }
+
+     @Override
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/OptionalBrowsingModeButtonController.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/OptionalBrowsingModeButtonController.java
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/OptionalBrowsingModeButtonController.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/OptionalBrowsingModeButtonController.java
+@@ -95,7 +95,7 @@
+
+         ButtonData currentButton = mCurrentProvider.get(mTabSupplier.get());
+
+-        if (currentButton == null || !currentButton.canShow()) {
++        if (currentButton == null || !canShowInToolbar(currentButton)) {
+             return AdaptiveToolbarButtonVariant.NONE;
+         }
+
+@@ -141,7 +141,7 @@
+         if (mButtonDataProviders == null) return;
+         for (ButtonDataProvider provider : mButtonDataProviders) {
+             ButtonData buttonData = provider.get(mTabSupplier.get());
+-            if (buttonData != null && buttonData.canShow()) {
++            if (buttonData != null && canShowInToolbar(buttonData)) {
+                 // Same-provider updates are handled in updateCurrentOptionalButton; the below check
+                 // prevents us from pointlessly updating with the same button data.
+                 if (provider == mCurrentProvider) return;
+@@ -188,7 +188,7 @@
+      */
+     private void updateCurrentOptionalButton(ButtonDataProvider provider) {
+         ButtonData buttonData = provider.get(mTabSupplier.get());
+-        if (buttonData != null && buttonData.canShow()) {
++        if (buttonData != null && canShowInToolbar(buttonData)) {
+             setCurrentOptionalButton(provider, buttonData);
+         } else {
+             hideCurrentOptionalButton();
+@@ -196,6 +196,22 @@
+         }
+     }
+
++    private boolean canShowInToolbar(ButtonData buttonData) {
++        if (!buttonData.canShow()) return false;
++        if (!(mToolbarLayout instanceof ToolbarPhone || mToolbarLayout instanceof ToolbarTablet)) {
++            return true;
++        }
++
++        // YeongduBrowser exposes these actions through the customizable bottom bar.
++        return switch (buttonData.getButtonSpec().getButtonVariant()) {
++            case AdaptiveToolbarButtonVariant.NEW_TAB,
++                    AdaptiveToolbarButtonVariant.SHARE,
++                    AdaptiveToolbarButtonVariant.TRANSLATE,
++                    AdaptiveToolbarButtonVariant.ADD_TO_BOOKMARKS -> false;
++            default -> true;
++        };
++    }
++
+     /** Returns the list of {@link ButtonDataProvider}s. */
+     public List<ButtonDataProvider> getButtonDataProvidersForTesting() {
+         return mButtonDataProviders;
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/OptionalBrowsingModeButtonControllerTest.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/OptionalBrowsingModeButtonControllerTest.java
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/OptionalBrowsingModeButtonControllerTest.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/OptionalBrowsingModeButtonControllerTest.java
+@@ -5,7 +5,11 @@
+ package org.chromium.chrome.browser.toolbar.top;
+
+ import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertTrue;
++import static org.mockito.ArgumentMatchers.any;
+ import static org.mockito.Mockito.doReturn;
++import static org.mockito.Mockito.mock;
++import static org.mockito.Mockito.never;
+ import static org.mockito.Mockito.times;
+ import static org.mockito.Mockito.verify;
+
+@@ -248,6 +252,56 @@
+         assertUpdateCount(1, mNewTabButtonData);
+     }
+
++    @Test
++    public void bottomBarActionsNeverReachPhoneToolbar() {
++        ToolbarPhone toolbar = mock(ToolbarPhone.class);
++        var controller =
++                new OptionalBrowsingModeButtonController(
++                        List.of(mButtonDataProvider1), mUserEducationHelper, toolbar, () -> mTab);
++        for (int variant :
++                new int[] {
++                    AdaptiveToolbarButtonVariant.NEW_TAB,
++                    AdaptiveToolbarButtonVariant.SHARE,
++                    AdaptiveToolbarButtonVariant.TRANSLATE,
++                    AdaptiveToolbarButtonVariant.ADD_TO_BOOKMARKS
++                }) {
++            ButtonDataImpl buttonData = createButtonData(variant);
++            doReturn(buttonData).when(mButtonDataProvider1).get(mTab);
++
++            controller.updateButtonVisibility();
++            controller.buttonDataProviderChanged(mButtonDataProvider1, /* canShowHint= */ true);
++            assertEquals(AdaptiveToolbarButtonVariant.NONE, controller.getCurrentButtonVariant());
++            assertTrue(buttonData.canShow());
++        }
++        verify(toolbar, never()).updateOptionalButton(any());
++        controller.destroy();
++    }
++
++    @Test
++    public void currentProviderSwitchesToBottomBarAction_tabletKeepsEligibleFallback() {
++        ToolbarTablet toolbar = mock(ToolbarTablet.class);
++        doReturn(mVoiceButtonData).when(mButtonDataProvider1).get(mTab);
++        ButtonDataImpl fallback = createButtonData(AdaptiveToolbarButtonVariant.PRICE_INSIGHTS);
++        doReturn(fallback).when(mButtonDataProvider2).get(mTab);
++        var controller =
++                new OptionalBrowsingModeButtonController(
++                        List.of(mButtonDataProvider1, mButtonDataProvider2),
++                        mUserEducationHelper,
++                        toolbar,
++                        () -> mTab);
++        controller.updateButtonVisibility();
++        verify(toolbar).updateOptionalButton(mVoiceButtonData);
++
++        doReturn(mShareButtonData).when(mButtonDataProvider1).get(mTab);
++        assertEquals(AdaptiveToolbarButtonVariant.NONE, controller.getCurrentButtonVariant());
++        controller.buttonDataProviderChanged(mButtonDataProvider1, /* canShowHint= */ true);
++        verify(toolbar, never()).updateOptionalButton(mShareButtonData);
++        verify(toolbar).updateOptionalButton(fallback);
++        assertEquals(
++                AdaptiveToolbarButtonVariant.PRICE_INSIGHTS, controller.getCurrentButtonVariant());
++        controller.destroy();
++    }
++
+     private void assertUpdateCount(int expected, ButtonData buttonData) {
+         assertEquals(
+                 expected, Collections.frequency(mToolbarLayout.mUpdatedButtonData, buttonData));
 diff --git a/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp b/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp
-index 80c490d08d..5ea95691d0 100644
+index 1d34ee6b55..ae0b59c9f9 100644
 --- a/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp
 +++ b/titanium/chromium_src/chrome/browser/ui/android/strings/android_chrome_ext_strings.grdp
-@@ -105,4 +105,7 @@
+@@ -226,4 +226,7 @@
    <message name="IDS_BOTTOM_BAR_BUTTON_NEW_TAB" desc="Label for New tab button in bottom toolbar settings">
      New tab
    </message>

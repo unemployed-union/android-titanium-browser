@@ -1,28 +1,29 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
-Date: Thu, 3 Dec 2026 22:28:00 +0900
-Subject: [PATCH 10] Rebind extensions toolbar and active window focus across MIXED mode switches
+Date: Fri, 11 Dec 2026 00:51:35 +0900
+Subject: [PATCH] Rebind extensions toolbar and active window focus across
+ MIXED mode switches
 
-Adds ChromeAndroidTask.removeFeature(), cleans up profile-scoped features before
-destroying the OTR AndroidBrowserWindow, limits AndroidBaseWindow.isActive() to
-the selected TabModel's BrowserWindow in MIXED mode, rebinds
-ExtensionsToolbarCoordinator per active Profile on Regular/Incognito switches,
-and refreshes Phase 2 bottom toolbar Back/Forward state on tab/model switches.
 ---
+ .../browser/toolbar/ToolbarManager.java       | 196 ++++++++++++++----
+ .../ui/browser_window/AndroidBaseWindow.java  |   6 +-
+ .../browser_window/ChromeAndroidTaskImpl.java |  32 +++
+ .../ui/browser_window/ChromeAndroidTask.java  |   9 +
+ 4 files changed, 198 insertions(+), 45 deletions(-)
 
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
-index 48f46dbf32..df7c19a63d 100644
+index a387b766b8..c25adb21c3 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
-@@ -176,6 +176,7 @@ import org.chromium.chrome.browser.tab_ui.TabContentManager;
- import org.chromium.chrome.browser.tab_ui.TabModelDotInfo;
+@@ -180,6 +180,7 @@ import org.chromium.chrome.browser.tab_ui.TabModelDotInfo;
  import org.chromium.chrome.browser.tab_ui.TabSwitcherUtils;
+ import org.chromium.chrome.browser.tab_ui.undo_tab_close_snackbar.UndoBarThrottle;
  import org.chromium.chrome.browser.tabmodel.IncognitoStateProvider;
 +import org.chromium.chrome.browser.tabmodel.IncognitoTabModelObserver;
  import org.chromium.chrome.browser.tabmodel.OverridableTabCount;
  import org.chromium.chrome.browser.tabmodel.TabCreatorManager;
  import org.chromium.chrome.browser.tabmodel.TabCreatorUtil;
-@@ -464,6 +465,12 @@ public class ToolbarManager
+@@ -471,6 +472,12 @@ public class ToolbarManager
      private @Nullable Callback<View> mBottomBarBackCallback;
      private @Nullable Callback<View> mBottomBarForwardCallback;
      private @Nullable ExtensionsToolbarCoordinator mExtensionsToolbarCoordinator;
@@ -35,7 +36,7 @@ index 48f46dbf32..df7c19a63d 100644
  
      private @Nullable DownloadStateModel mDownloadStateModel;
      private @Nullable DownloadToolbarButtonController mDownloadToolbarButtonController;
-@@ -1721,6 +1728,8 @@ public class ToolbarManager
+@@ -1725,6 +1732,8 @@ public class ToolbarManager
                  (tabModel) -> {
                      if (mTabModelSelector != null) {
                          refreshSelectedTab(mTabModelSelector.getCurrentTab());
@@ -44,7 +45,7 @@ index 48f46dbf32..df7c19a63d 100644
                      }
                  };
  
-@@ -2827,54 +2836,33 @@ public class ToolbarManager
+@@ -2844,54 +2853,33 @@ public class ToolbarManager
  
          mOverrideUrlLoadingDelegate.setOpenGridTabSwitcherCallback(openGridTabSwitcherHandler);
  
@@ -122,7 +123,7 @@ index 48f46dbf32..df7c19a63d 100644
          }
  
          // Must be initialized before Toolbar attempts to use it.
-@@ -3130,6 +3118,11 @@ public class ToolbarManager
+@@ -3148,6 +3136,11 @@ public class ToolbarManager
          }
          if (mTabModelSelector != null) {
              mTabModelSelector.getCurrentTabModelSupplier().removeObserver(mCurrentTabModelObserver);
@@ -134,7 +135,7 @@ index 48f46dbf32..df7c19a63d 100644
          }
          if (mTabGroupUiOneshotSupplier != null) {
              mTabGroupUiOneshotSupplier.destroy();
-@@ -3275,6 +3268,15 @@ public class ToolbarManager
+@@ -3297,6 +3290,15 @@ public class ToolbarManager
              mGlicActionCoordinator = null;
          }
  
@@ -150,7 +151,7 @@ index 48f46dbf32..df7c19a63d 100644
          if (mExtensionsToolbarCoordinator != null) {
              mExtensionsToolbarCoordinator.destroy();
              mExtensionsToolbarCoordinator = null;
-@@ -3800,9 +3802,115 @@ public class ToolbarManager
+@@ -3821,9 +3823,115 @@ public class ToolbarManager
  
      private void onTabOrModelChanged() {
          mToolbar.onTabOrModelChanged();
@@ -284,18 +285,10 @@ index bcaa17e430..0cd28a9ba3 100644
  
      @CalledByNative
 diff --git a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImpl.java b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImpl.java
-index c8945b70ac..f973030a13 100644
+index 0881ba8d4f..66289a21e3 100644
 --- a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImpl.java
 +++ b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImpl.java
-@@ -457,6 +457,7 @@ final class ChromeAndroidTaskImpl
-             mChromeAndroidTaskImpl.removeAllFeaturesForTabModel(incognitoModel);
-             var incognitoProfile = incognitoModel.getProfile();
-             if (incognitoProfile != null) {
-+                mChromeAndroidTaskImpl.removeAllFeaturesForProfile(incognitoProfile);
-                 var browserWindow =
-                         mInternalActivityScopedObjects.mAndroidBrowserWindows.get(incognitoProfile);
-                 if (browserWindow != null) {
-@@ -788,6 +789,15 @@ final class ChromeAndroidTaskImpl
+@@ -795,6 +795,15 @@ final class ChromeAndroidTaskImpl
          return feature;
      }
  
@@ -309,9 +302,9 @@ index c8945b70ac..f973030a13 100644
 +    }
 +
      @Override
-     public void removeAllFeaturesForActivity(ActivityWindowAndroid activityWindowAndroid) {
+     public List<Profile> getValidProfilesForActivity(ActivityWindowAndroid activityWindowAndroid) {
          ThreadUtils.assertOnUiThread();
-@@ -954,6 +964,29 @@ final class ChromeAndroidTaskImpl
+@@ -957,6 +966,29 @@ final class ChromeAndroidTaskImpl
          return useActivity(ChromeAndroidTaskImpl::isActiveInternal, /* defaultValue= */ false);
      }
  
@@ -342,7 +335,7 @@ index c8945b70ac..f973030a13 100644
      public boolean isMaximized() {
          ThreadUtils.assertOnUiThread();
 diff --git a/chrome/browser/ui/browser_window/public/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTask.java b/chrome/browser/ui/browser_window/public/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTask.java
-index 99b32e1dcc..1107ef98fd 100644
+index b40cee80d1..691a7a3ac0 100644
 --- a/chrome/browser/ui/browser_window/public/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTask.java
 +++ b/chrome/browser/ui/browser_window/public/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTask.java
 @@ -124,6 +124,15 @@ public interface ChromeAndroidTask {
@@ -359,5 +352,8 @@ index 99b32e1dcc..1107ef98fd 100644
 +    void removeFeature(ChromeAndroidTaskFeatureKey featureKey);
 +
      /**
-      * Removes all {@link ChromeAndroidTaskFeature}s associated with the given {@link
-      * ActivityWindowAndroid}.
+      * Returns the currently <i>valid</i> {@link Profile}s in the {@code Activity} represented by
+      * the given {@link ActivityWindowAndroid}.
+-- 
+2.56.1
+

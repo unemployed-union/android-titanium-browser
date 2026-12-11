@@ -1,6 +1,6 @@
-From c0d9007c20a65299e4225b8b0d0a63866f1d1a79 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
-Date: Fri, 4 Dec 2026 00:38:23 +0900
+Date: Fri, 11 Dec 2026 00:55:23 +0900
 Subject: [PATCH] Reuse the toolbar reload and stop button inside the phone
  omnibox
 
@@ -14,10 +14,10 @@ Subject: [PATCH] Reuse the toolbar reload and stop button inside the phone
  6 files changed, 51 insertions(+), 3 deletions(-)
 
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
-index a765d01..d909435 100644
+index c25adb21c3..cd46d8e12e 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
-@@ -1428,6 +1428,7 @@ public class ToolbarManager
+@@ -1430,6 +1430,7 @@ public class ToolbarManager
                              mLocationBarFocusHandler,
                              mUserEducationHelper);
              mToolbarLayout.setLocationBarCoordinator(locationBarCoordinator);
@@ -26,7 +26,7 @@ index a765d01..d909435 100644
              mToolbarLayout.setBrowserControlsStateProvider(mBrowserControlsSizer);
              mLocationBar = locationBarCoordinator;
 diff --git a/chrome/browser/ui/android/omnibox/java/res/layout/location_bar.xml b/chrome/browser/ui/android/omnibox/java/res/layout/location_bar.xml
-index daa213e..5986bf5 100644
+index daa213e43c..5986bf5470 100644
 --- a/chrome/browser/ui/android/omnibox/java/res/layout/location_bar.xml
 +++ b/chrome/browser/ui/android/omnibox/java/res/layout/location_bar.xml
 @@ -29,6 +29,15 @@ small devices.
@@ -46,7 +46,7 @@ index daa213e..5986bf5 100644
          android:id="@+id/focus_thief"
          android:layout_width="1px"
 diff --git a/chrome/browser/ui/android/omnibox/java/res/layout/url_action_container.xml b/chrome/browser/ui/android/omnibox/java/res/layout/url_action_container.xml
-index 9309afd..5038ae9 100644
+index 9309afdb47..5038ae95a3 100644
 --- a/chrome/browser/ui/android/omnibox/java/res/layout/url_action_container.xml
 +++ b/chrome/browser/ui/android/omnibox/java/res/layout/url_action_container.xml
 @@ -103,7 +103,7 @@ found in the LICENSE file.
@@ -67,10 +67,10 @@ index 9309afd..5038ae9 100644
  
  </merge>
 diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java
-index 4ad5a22..c3d0657 100644
+index 1d32857090..17b4e4addb 100644
 --- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java
 +++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java
-@@ -1146,6 +1146,11 @@ public class LocationBarCoordinator
+@@ -1144,6 +1144,11 @@ public class LocationBarCoordinator
                  shouldShowMicButtonWhenUnfocused);
      }
  
@@ -83,10 +83,10 @@ index 4ad5a22..c3d0657 100644
      public void updateButtonVisibility() {
          mLocationBarMediator.updateButtonVisibility();
 diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
-index 7e72afa..b0358ad 100644
+index aff1622c81..15b225361c 100644
 --- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
 +++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
-@@ -116,6 +116,7 @@ import org.chromium.components.browser_ui.styles.ChromeColors;
+@@ -117,6 +117,7 @@ import org.chromium.components.browser_ui.styles.ChromeColors;
  import org.chromium.components.browser_ui.widget.animation.CancelAwareAnimatorListener;
  import org.chromium.components.browser_ui.widget.chips.ChipView;
  import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
@@ -94,7 +94,7 @@ index 7e72afa..b0358ad 100644
  import org.chromium.components.metrics.OmniboxEventProtosIntDef.PageClassification;
  import org.chromium.components.omnibox.AutocompleteInput;
  import org.chromium.components.omnibox.AutocompleteInput.AutocompleteState;
-@@ -313,6 +314,7 @@ public class LocationBarMediator
+@@ -314,6 +315,7 @@ public class LocationBarMediator
      private boolean mShouldShowButtonsWhenUnfocused;
      private float mUrlFocusChangeFraction;
      private @Deprecated boolean mUrlHasFocus; // Please check mCurrentInput instead.
@@ -102,7 +102,7 @@ index 7e72afa..b0358ad 100644
      private final NonNullObservableSupplier<Boolean> mWindowHasFocusSupplier;
      private final Callback<Boolean> mOnWindowFocusChanged = this::onWindowFocusChanged;
      private final Callback<Boolean> mTextWrappingObserver = this::onTextWrappingChanged;
-@@ -672,6 +674,7 @@ public class LocationBarMediator
+@@ -669,6 +671,7 @@ public class LocationBarMediator
  
      @SuppressWarnings("NullAway")
      /* package */ void destroy() {
@@ -110,7 +110,7 @@ index 7e72afa..b0358ad 100644
          mCallbackController.destroy();
          endInput();
  
-@@ -1186,10 +1189,31 @@ public class LocationBarMediator
+@@ -1182,10 +1185,31 @@ public class LocationBarMediator
          };
      }
  
@@ -142,7 +142,7 @@ index 7e72afa..b0358ad 100644
          updateNavigateButtonVisibility();
          updateInstallButtonVisibility(/* notifyEmbedder= */ false);
          updateMicButtonVisibility(/* notifyEmbedder= */ false);
-@@ -1751,7 +1775,7 @@ public class LocationBarMediator
+@@ -1747,7 +1771,7 @@ public class LocationBarMediator
      private boolean isPageClassIneligibleForPopover() {
          if (mLocationBarDataProvider == null) return false;
  
@@ -160,7 +160,7 @@ index 7e72afa..b0358ad 100644
  
      @Override
 diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarCoordinator.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarCoordinator.java
-index c119517..db75281 100644
+index 9818452d44..8c0c54f692 100644
 --- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarCoordinator.java
 +++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/TopToolbarCoordinator.java
 @@ -51,6 +51,7 @@ import org.chromium.chrome.browser.layouts.LayoutManager;
@@ -169,9 +169,9 @@ index c119517..db75281 100644
  import org.chromium.chrome.browser.omnibox.LocationBar;
 +import org.chromium.chrome.browser.omnibox.LocationBarCoordinator;
  import org.chromium.chrome.browser.omnibox.OmniboxStub;
+ import org.chromium.chrome.browser.omnibox.styles.OmniboxResourceProvider;
  import org.chromium.chrome.browser.profiles.Profile;
- import org.chromium.chrome.browser.tab.Tab;
-@@ -955,6 +956,13 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
+@@ -985,6 +986,13 @@ public class TopToolbarCoordinator implements Toolbar, TopControlLayer {
          }
      }
  

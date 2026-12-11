@@ -1,18 +1,17 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
-Date: Thu, 3 Dec 2026 22:40:00 +0900
-Subject: [PATCH 11] Keep Hub Incognito switcher fixed and add centered empty Incognito state
+Date: Fri, 11 Dec 2026 00:51:57 +0900
+Subject: [PATCH] Keep Hub Incognito switcher fixed and add centered empty
+ Incognito state
 
-Keeps IncognitoTabSwitcherPane's reference button permanently published in
-HubToolbarView so mode switcher button coordinates never shift when 0 Incognito
-tabs exist, without eagerly creating a coordinator or OTR tabs. Adds a centered
-Chromium-styled empty Incognito state with privacy notice and debounced
-ButtonCompat for creating a new Incognito tab while respecting system bar and
-display cutout insets.
 ---
+ .../IncognitoTabSwitcherPane.java             | 187 +++++++++++++++++-
+ .../strings/android_chrome_strings.grd        |   6 +
+ .../android_chrome_strings_ko.xtb             |   2 +
+ 3 files changed, 190 insertions(+), 5 deletions(-)
 
 diff --git a/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/IncognitoTabSwitcherPane.java b/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/IncognitoTabSwitcherPane.java
-index 525e28d373..db01281608 100644
+index 6cc952d1c1..3c6efebd83 100644
 --- a/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/IncognitoTabSwitcherPane.java
 +++ b/chrome/android/features/tab_ui/java/src/org/chromium/chrome/browser/tasks/tab_management/IncognitoTabSwitcherPane.java
 @@ -7,10 +7,27 @@ package org.chromium.chrome.browser.tasks.tab_management;
@@ -135,7 +134,7 @@ index 525e28d373..db01281608 100644
      }
  
      @Override
-@@ -300,6 +335,7 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+@@ -301,6 +336,7 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
          }
  
          setNewTabButtonEnabledState(/* enabled= */ !incognitoReauthShowing);
@@ -143,7 +142,7 @@ index 525e28d373..db01281608 100644
      }
  
      @Override
-@@ -331,7 +367,8 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+@@ -332,7 +368,8 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
      }
  
      private void clearReferenceButtonAndFocusTabSwitcher() {
@@ -153,7 +152,7 @@ index 525e28d373..db01281608 100644
          if (isFocused()) {
              PaneHubController controller = getPaneHubController();
              assert controller != null : "isFocused requires a non-null PaneHubController.";
-@@ -362,6 +399,7 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+@@ -363,6 +400,7 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
                      clearReferenceButtonAndFocusTabSwitcher();
                      destroyTabSwitcherPaneCoordinator();
                      mLastClosedTabId = Tab.INVALID_TAB_ID;
@@ -161,7 +160,7 @@ index 525e28d373..db01281608 100644
                  };
  
          Runnable postedCleanUp =
-@@ -527,4 +565,143 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
+@@ -528,4 +566,143 @@ public class IncognitoTabSwitcherPane extends TabSwitcherPaneBase {
          return mIncognitoReauthController != null
                  && mIncognitoReauthController.isIncognitoReauthPending();
      }
@@ -306,12 +305,12 @@ index 525e28d373..db01281608 100644
 +    }
  }
 diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
-index d7610753a8..0a2086c170 100644
+index 24e5c27f5f..33784bb451 100644
 --- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
 +++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
-@@ -8322,6 +8322,12 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the YeongduB
-       <message name="IDS_ENTERPRISE_SIGNALS_DISCLAIMER_SHEET_CLOSED" desc="Accessibility string read when the Enterprise Signals Disclaimer bottom sheet is closed.">
-         Enterprise signals disclaimer bottom sheet is closed
+@@ -8330,6 +8330,12 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the YeongduB
+       <message name="IDS_LOADING_MODAL_DIALOG_CONTENT_DESCRIPTION" desc="Accessibility content description for the fullscreen loading modal dialog.">
+         Loading…
        </message>
 +      <message name="IDS_INCOGNITO_TAB_SWITCHER_EMPTY_TITLE" desc="Heading shown in the Incognito tab switcher when no Incognito tabs are open.">
 +        No Incognito tabs
@@ -323,10 +322,10 @@ index d7610753a8..0a2086c170 100644
    </release>
  </grit>
 diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
-index b78be8f53b..247e714322 100644
+index 33aedfcf5a..f38d58054e 100644
 --- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
 +++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_ko.xtb
-@@ -2182,4 +2182,6 @@
+@@ -2217,4 +2217,6 @@
  <translation id="932327136139879170">홈</translation>
  <translation id="1146264177127154961">탭 전환</translation>
  <translation id="3897092660631435901">메뉴</translation>
@@ -334,3 +333,6 @@ index b78be8f53b..247e714322 100644
 +<translation id="1875958675373913148">모든 시크릿 탭을 닫으면 방문 기록, 쿠키 및 사이트 데이터가 삭제됩니다.</translation>
  </translationbundle>
 \ No newline at end of file
+-- 
+2.56.1
+

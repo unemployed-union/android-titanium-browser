@@ -1,6 +1,6 @@
-From a1a080e2e6f7a3c4798ecca34509d7093f64acc3 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
-Date: Thu, 3 Dec 2026 21:59:28 +0900
+Date: Fri, 11 Dec 2026 00:48:27 +0900
 Subject: [PATCH] Add native Back/Forward bottom bar actions, default 5-button
  layout, and dynamic button ordering
 
@@ -11,17 +11,17 @@ Subject: [PATCH] Add native Back/Forward bottom bar actions, default 5-button
  .../browser/ui/actions/ActionUtils.java       | 18 +++++
  .../java/res/layout/bottom_bar_layout.xml     | 71 ++++++++++++-----
  .../ui/bottombar/BottomBarCoordinator.java    | 24 ++++++
- .../ui/bottombar/BottomBarMediator.java       | 59 +++++++++++++-
- .../ui/bottombar/BottomBarProperties.java     | 12 +++
+ .../ui/bottombar/BottomBarMediator.java       | 58 +++++++++++++-
+ .../ui/bottombar/BottomBarProperties.java     | 11 +++
  .../browser/ui/bottombar/BottomBarView.java   | 77 ++++++++++++++++++-
  .../ui/bottombar/BottomBarViewBinder.java     |  9 +++
- 10 files changed, 296 insertions(+), 22 deletions(-)
+ 10 files changed, 294 insertions(+), 22 deletions(-)
 
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
-index 91b734011a..48f46dbf32 100644
+index 67e362b878..a936d786eb 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
-@@ -459,6 +459,10 @@ public class ToolbarManager
+@@ -463,6 +463,10 @@ public class ToolbarManager
      private @MonotonicNonNull TabSwitcherActionProvider mTabSwitcherActionProvider;
      private @MonotonicNonNull BackButtonCoordinator mBackButtonCoordinator;
      private @MonotonicNonNull ForwardButtonCoordinator mForwardButtonCoordinator;
@@ -32,7 +32,7 @@ index 91b734011a..48f46dbf32 100644
      private @Nullable ExtensionsToolbarCoordinator mExtensionsToolbarCoordinator;
  
      private @Nullable DownloadStateModel mDownloadStateModel;
-@@ -2764,6 +2768,30 @@ public class ToolbarManager
+@@ -2765,6 +2769,30 @@ public class ToolbarManager
  
          mTabModelSelector = tabModelSelector;
          if (mActionRegistry != null) {
@@ -63,7 +63,7 @@ index 91b734011a..48f46dbf32 100644
              PropertyModel newTabModel = mActionRegistry.get(ActionId.NEW_TAB).get();
              assert newTabModel != null : "NEW_TAB action should be registered";
              newTabModel.set(ActionProperties.USER_EDUCATION_HELPER, mUserEducationHelper);
-@@ -3967,6 +3995,23 @@ public class ToolbarManager
+@@ -3965,6 +3993,23 @@ public class ToolbarManager
      private void onBackPressStateChanged() {
          Tab tab = mActivityTabProvider.get();
          mBackPressStateSupplier.set(tab != null && mToolbarTabController.canGoBack());
@@ -265,10 +265,10 @@ index 32baddf709..3e60268bbd 100644
 +
  </org.chromium.chrome.browser.ui.bottombar.BottomBarView>
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
-index 5da6d2b4b0..d5c5806979 100644
+index 34ffaa4744..b2ca1c5fbf 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarCoordinator.java
-@@ -149,6 +149,30 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
+@@ -142,6 +142,30 @@ public class BottomBarCoordinator implements BottomBar, Destroyable {
      private List<ActionConfig> createActionConfigs(BottomBarView view) {
          List<ActionConfig> configs = new ArrayList<>();
  
@@ -300,11 +300,11 @@ index 5da6d2b4b0..d5c5806979 100644
          assert homeContainer != null : "Home button container not found";
          homeContainer.inflateStub();
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
-index 4afd465f2c..f75048366b 100644
+index 2d6bb95480..35bba03c8b 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarMediator.java
-@@ -44,6 +44,9 @@ import org.chromium.components.feature_engagement.FeatureConstants;
- import org.chromium.components.feature_engagement.Tracker;
+@@ -37,6 +37,9 @@ import org.chromium.chrome.browser.ui.bottombar.BottomBarMetrics.CandidateAction
+ import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
  import org.chromium.ui.modelutil.PropertyModel;
  
 +import java.util.ArrayList;
@@ -313,7 +313,7 @@ index 4afd465f2c..f75048366b 100644
  /** Mediator for the bottom bar */
  @NullMarked
  public class BottomBarMediator
-@@ -188,6 +191,7 @@ public class BottomBarMediator
+@@ -178,6 +181,7 @@ public class BottomBarMediator
          updateVisibility();
          mToolbarPositionSupplier.addSyncObserverAndCallIfNonNull(mToolbarPositionObserver);
          mHomepageEnabledSupplier.addSyncObserverAndCallIfNonNull(mHomepageEnabledObserver);
@@ -321,7 +321,7 @@ index 4afd465f2c..f75048366b 100644
  
          // Safe to set the listener after all observers are initialized to trigger the immediate
          // callback with the correct state.
-@@ -465,14 +469,66 @@ public class BottomBarMediator
+@@ -445,14 +449,66 @@ public class BottomBarMediator
              mModel.set(BottomBarProperties.HEIGHT_DP, BottomBarConfigUtils.getBottomBarHeightDp());
              updateTopPadding();
              mVisibilityDelegate.onModelTokenChange();
@@ -389,58 +389,45 @@ index 4afd465f2c..f75048366b 100644
      }
  
      private void setButtonVisibility(int actionId, boolean visible) {
-@@ -560,6 +616,7 @@ public class BottomBarMediator
- 
-     private void triggerNewTabIph() {
-         if (BottomBarConfigUtils.isEducationEnabled()) return;
-+        if (!BottomBarConfigUtils.isButtonConfigured(BottomBarConfigUtils.BUTTON_NEW_TAB)) return;
- 
-         PropertyModel newTabModel = mNewTabActionSupplier.get();
-         if (newTabModel == null) return;
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProperties.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProperties.java
-index f927a5e875..3c9de89784 100644
+index 34a9b45314..51b671229f 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProperties.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarProperties.java
-@@ -10,6 +10,9 @@ import org.chromium.ui.modelutil.PropertyKey;
- import org.chromium.ui.modelutil.PropertyModel.WritableBooleanPropertyKey;
- import org.chromium.ui.modelutil.PropertyModel.WritableIntDefPropertyKey;
+@@ -15,6 +15,8 @@ import org.chromium.ui.modelutil.PropertyModel.WritableIntDefPropertyKey;
  import org.chromium.ui.modelutil.PropertyModel.WritableIntPropertyKey;
-+import org.chromium.ui.modelutil.PropertyModel.WritableObjectPropertyKey;
-+
-+import java.util.List;
+ import org.chromium.ui.modelutil.PropertyModel.WritableObjectPropertyKey;
  
++import java.util.List;
++
  /** Properties for the bottom bar. */
  @NullMarked
-@@ -34,12 +37,20 @@ public class BottomBarProperties {
-     public static final WritableBooleanPropertyKey IS_TOP_PADDING_REMOVED =
+ public class BottomBarProperties {
+@@ -39,7 +41,13 @@ public class BottomBarProperties {
              new WritableBooleanPropertyKey();
-     public static final WritableIntPropertyKey HEIGHT_DP = new WritableIntPropertyKey();
+     public static final WritableObjectPropertyKey<@Nullable OnLongClickListener>
+             ON_LONG_CLICK_LISTENER = new WritableObjectPropertyKey<>();
 +    public static final WritableBooleanPropertyKey IS_BACK_BUTTON_VISIBLE =
 +            new WritableBooleanPropertyKey();
 +    public static final WritableBooleanPropertyKey IS_FORWARD_BUTTON_VISIBLE =
 +            new WritableBooleanPropertyKey();
-+    public static final WritableObjectPropertyKey<List<Integer>> BUTTON_ORDER =
+     public static final WritableIntPropertyKey HEIGHT_DP = new WritableIntPropertyKey();
++    public static final WritableObjectPropertyKey<@Nullable List<Integer>> BUTTON_ORDER =
 +            new WritableObjectPropertyKey<>();
  
      public static final PropertyKey[] ALL_KEYS =
              new PropertyKey[] {
-                 IS_VISIBLE,
-                 COLOR_SCHEME,
-                 IS_NEW_TAB_BACKGROUND_VISIBLE,
-+                IS_BACK_BUTTON_VISIBLE,
-+                IS_FORWARD_BUTTON_VISIBLE,
-                 IS_HOME_BUTTON_VISIBLE,
-                 IS_EXTRA_BUTTON_VISIBLE,
-                 EXTRA_BUTTON_ACTION_ID,
-@@ -48,5 +59,6 @@ public class BottomBarProperties {
+@@ -54,6 +62,9 @@ public class BottomBarProperties {
                  IS_APP_MENU_BUTTON_VISIBLE,
                  IS_TOP_PADDING_REMOVED,
+                 ON_LONG_CLICK_LISTENER,
++                IS_BACK_BUTTON_VISIBLE,
++                IS_FORWARD_BUTTON_VISIBLE,
                  HEIGHT_DP,
 +                BUTTON_ORDER,
              };
  }
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
-index 84a3df0892..27e7b7ebd3 100644
+index 633534013f..33950f894b 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarView.java
 @@ -28,9 +28,15 @@ import org.chromium.chrome.browser.ui.actions.ActionId;
@@ -459,7 +446,7 @@ index 84a3df0892..27e7b7ebd3 100644
      private BottomBarButtonContainer mHomeContainer;
      private BottomBarButtonContainer mExtraContainer;
      private BottomBarButtonContainer mNewTabContainer;
-@@ -75,6 +81,8 @@ public class BottomBarView extends LinearLayout {
+@@ -86,6 +92,8 @@ public class BottomBarView extends LinearLayout {
      @Override
      protected void onFinishInflate() {
          super.onFinishInflate();
@@ -468,7 +455,7 @@ index 84a3df0892..27e7b7ebd3 100644
          mHomeContainer = findViewById(R.id.home_button_container);
          mExtraContainer = findViewById(R.id.extra_button_container);
  
-@@ -102,7 +110,12 @@ public class BottomBarView extends LinearLayout {
+@@ -113,7 +121,12 @@ public class BottomBarView extends LinearLayout {
  
          mOtherContainers =
                  new BottomBarButtonContainer[] {
@@ -482,7 +469,7 @@ index 84a3df0892..27e7b7ebd3 100644
                  };
          mOtherRipples = new RippleDrawable[mOtherContainers.length];
  
-@@ -234,6 +247,8 @@ public class BottomBarView extends LinearLayout {
+@@ -245,6 +258,8 @@ public class BottomBarView extends LinearLayout {
          }
          @BrandedColorScheme
          int scheme = mColorScheme != null ? mColorScheme : BrandedColorScheme.APP_DEFAULT;
@@ -491,7 +478,7 @@ index 84a3df0892..27e7b7ebd3 100644
          mHomeContainer.setColorScheme(mCachedIconTint, scheme);
          mExtraContainer.setColorScheme(mCachedIconTint, scheme);
          mNewTabContainer.setColorScheme(mCachedIconTint, scheme);
-@@ -306,6 +321,8 @@ public class BottomBarView extends LinearLayout {
+@@ -317,6 +332,8 @@ public class BottomBarView extends LinearLayout {
  
          ColorStateList tint = BottomBarUtils.getIconColorStateList(context, colorScheme);
  
@@ -500,7 +487,7 @@ index 84a3df0892..27e7b7ebd3 100644
          mHomeContainer.setColorScheme(tint, colorScheme);
          mExtraContainer.setColorScheme(tint, colorScheme);
          mNewTabContainer.setColorScheme(tint, colorScheme);
-@@ -348,8 +365,64 @@ public class BottomBarView extends LinearLayout {
+@@ -359,8 +376,64 @@ public class BottomBarView extends LinearLayout {
          }
      }
  
@@ -565,7 +552,7 @@ index 84a3df0892..27e7b7ebd3 100644
              case ActionId.HOME_BUTTON:
                  return mHomeContainer;
              case ActionId.GLIC:
-@@ -371,6 +444,8 @@ public class BottomBarView extends LinearLayout {
+@@ -382,6 +455,8 @@ public class BottomBarView extends LinearLayout {
       * (e.g., App Menu).
       */
      public void inflateAllStubsForTesting() {
@@ -575,13 +562,13 @@ index 84a3df0892..27e7b7ebd3 100644
          mExtraContainer.inflateStub();
          mNewTabContainer.inflateStub();
 diff --git a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarViewBinder.java b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarViewBinder.java
-index 5fc7845709..f411f89e98 100644
+index 0c2c1555f5..a3c4ea7523 100644
 --- a/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarViewBinder.java
 +++ b/chrome/browser/ui/android/bottombar/java/src/org/chromium/chrome/browser/ui/bottombar/BottomBarViewBinder.java
-@@ -47,8 +47,17 @@ public class BottomBarViewBinder {
-                     ActionId.APP_MENU, model.get(BottomBarProperties.IS_APP_MENU_BUTTON_VISIBLE));
-         } else if (BottomBarProperties.IS_TOP_PADDING_REMOVED == propertyKey) {
-             view.setTopPaddingRemoved(model.get(BottomBarProperties.IS_TOP_PADDING_REMOVED));
+@@ -54,8 +54,17 @@ public class BottomBarViewBinder {
+             // setOnLongClickListener(null) leaves the view long-clickable. Turn it off, so a bar
+             // without a listener is not long-clickable at all.
+             view.setLongClickable(listener != null);
 +        } else if (BottomBarProperties.IS_BACK_BUTTON_VISIBLE == propertyKey) {
 +            view.setButtonVisibility(
 +                    ActionId.BACK_BUTTON, model.get(BottomBarProperties.IS_BACK_BUTTON_VISIBLE));
@@ -598,3 +585,4 @@ index 5fc7845709..f411f89e98 100644
  }
 -- 
 2.56.1
+

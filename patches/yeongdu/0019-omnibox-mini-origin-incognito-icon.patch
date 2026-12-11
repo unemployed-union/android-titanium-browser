@@ -1,6 +1,6 @@
-From 75c16ea6eb51de001d9e5aa68ff63c1dd5e1c984 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
-Date: Fri, 4 Dec 2026 23:44:50 +0900
+Date: Fri, 11 Dec 2026 00:58:45 +0900
 Subject: [PATCH] Keep omnibox edge controls out of the mini origin bar
 
 ---
@@ -10,14 +10,14 @@ Subject: [PATCH] Keep omnibox edge controls out of the mini origin bar
  .../browser/omnibox/LocationBarMediator.java  | 12 +++-
  .../omnibox/LocationBarMediatorUnitTest.java  | 13 +++++
  .../browser/omnibox/LocationBarPhone.java     |  8 ++-
- .../omnibox/status/StatusCoordinator.java     | 58 +++++++++++++++++--
- 7 files changed, 93 insertions(+), 14 deletions(-)
+ .../omnibox/status/StatusCoordinator.java     | 56 +++++++++++++++++--
+ 7 files changed, 91 insertions(+), 14 deletions(-)
 
 diff --git a/chrome/browser/ui/android/omnibox/java/res/values/dimens.xml b/chrome/browser/ui/android/omnibox/java/res/values/dimens.xml
-index ab4c3ab..b40ab9e 100644
+index f7c5fe97b6..8206cd8160 100644
 --- a/chrome/browser/ui/android/omnibox/java/res/values/dimens.xml
 +++ b/chrome/browser/ui/android/omnibox/java/res/values/dimens.xml
-@@ -88,6 +88,10 @@ found in the LICENSE file.
+@@ -89,6 +89,10 @@ found in the LICENSE file.
      <dimen name="location_bar_edge_incognito_glyph_size">21.33dp</dimen>
      <!-- Center the painted bounds, which are slightly above the vector viewport center. -->
      <dimen name="location_bar_edge_incognito_glyph_offset_y">0.43dp</dimen>
@@ -29,10 +29,10 @@ index ab4c3ab..b40ab9e 100644
      <dimen name="incognito_badge_lateral_padding_start">4dp</dimen>
      <dimen name="incognito_indicator_lateral_end_padding">12dp</dimen>
 diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java
-index 0c99547..e8dbdeb 100644
+index 0442442430..95e0c081f3 100644
 --- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java
 +++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinator.java
-@@ -181,7 +181,6 @@ public class LocationBarCoordinator
+@@ -183,7 +183,6 @@ public class LocationBarCoordinator
  
      private boolean mNativeInitialized;
      private boolean mDefaultBoundsEllipsis;
@@ -40,7 +40,7 @@ index 0c99547..e8dbdeb 100644
  
      /**
       * Creates {@link LocationBarCoordinator} and its subcoordinator: {@link
-@@ -464,6 +463,8 @@ public class LocationBarCoordinator
+@@ -469,6 +468,8 @@ public class LocationBarCoordinator
                          mLocationBarLayout instanceof LocationBarPhone
                                  || mLocationBarLayout instanceof LocationBarTablet,
                          statusView,
@@ -61,7 +61,7 @@ index 0c99547..e8dbdeb 100644
      }
  
      @Override
-@@ -1507,7 +1507,9 @@ public class LocationBarCoordinator
+@@ -1505,7 +1505,9 @@ public class LocationBarCoordinator
          boolean isNtp =
                  OmniboxUrlUtils.isNtpUrl(
                          mLocationBarMediator.getLocationBarDataProvider().getCurrentGurl());
@@ -73,7 +73,7 @@ index 0c99547..e8dbdeb 100644
  
      private void updateUrlBarNextFocusForwardId() {
 diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinatorUnitTest.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinatorUnitTest.java
-index f5ffea7..5d1f4d2 100644
+index f5ffea7bea..5d1f4d28d5 100644
 --- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinatorUnitTest.java
 +++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarCoordinatorUnitTest.java
 @@ -185,11 +185,13 @@ public class LocationBarCoordinatorUnitTest {
@@ -91,10 +91,10 @@ index f5ffea7..5d1f4d2 100644
          verify(mUrlCoordinator, times(2)).setBoundsEllipsisEnabled(true);
          verify(mLocationBarMediator).setMiniOriginMode(false);
 diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
-index dfe6c16..c882d99 100644
+index 49e2c8fd21..947b73a936 100644
 --- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
 +++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediator.java
-@@ -1199,13 +1199,15 @@ public class LocationBarMediator
+@@ -1195,13 +1195,15 @@ public class LocationBarMediator
  
          Tab tab = mLocationBarDataProvider.getTab();
          mReloadButtonVisibilityCallback.onResult(
@@ -112,7 +112,7 @@ index dfe6c16..c882d99 100644
      }
  
      /** Recalculates the visibility of the buttons inside the location bar. */
-@@ -1877,6 +1879,12 @@ public class LocationBarMediator
+@@ -1873,6 +1875,12 @@ public class LocationBarMediator
      /* package */ void setMiniOriginMode(boolean active) {
          mMiniOriginMode = active;
          updateBackButtonVisibility();
@@ -126,10 +126,10 @@ index dfe6c16..c882d99 100644
  
      /**
 diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediatorUnitTest.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediatorUnitTest.java
-index cc7912d..101ef8f 100644
+index 8ddc1f76ce..e34857b146 100644
 --- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediatorUnitTest.java
 +++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarMediatorUnitTest.java
-@@ -3818,6 +3818,19 @@ public class LocationBarMediatorUnitTest {
+@@ -3816,6 +3816,19 @@ public class LocationBarMediatorUnitTest {
          verify(mLocationBarLayout).setBackButtonVisibility(true);
      }
  
@@ -150,7 +150,7 @@ index cc7912d..101ef8f 100644
      public void testOnSuggestionsChanged_triggersScrimVisibility() {
          mMediator.onFinishNativeInitialization();
 diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarPhone.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarPhone.java
-index b2d0e77..5dac59a 100644
+index b2d0e77d05..5dac59a07d 100644
 --- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarPhone.java
 +++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/LocationBarPhone.java
 @@ -283,11 +283,13 @@ class LocationBarPhone extends LocationBarLayout {
@@ -171,7 +171,7 @@ index b2d0e77..5dac59a 100644
              boolean fitsInCenteringSpace = desiredUrlWidth <= maxUrlWidth;
              int finalUrlWidth =
 diff --git a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusCoordinator.java b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusCoordinator.java
-index 6ad41e5..6899760 100644
+index 1c592ef161..76457c4f92 100644
 --- a/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusCoordinator.java
 +++ b/chrome/browser/ui/android/omnibox/java/src/org/chromium/chrome/browser/omnibox/status/StatusCoordinator.java
 @@ -8,10 +8,12 @@ import static org.chromium.build.NullUtil.assertNonNull;
@@ -187,7 +187,7 @@ index 6ad41e5..6899760 100644
  
  import androidx.annotation.DrawableRes;
  import androidx.annotation.VisibleForTesting;
-@@ -42,6 +44,7 @@ import org.chromium.ui.base.WindowAndroid;
+@@ -43,6 +45,7 @@ import org.chromium.ui.base.WindowAndroid;
  import org.chromium.ui.modelutil.PropertyModel;
  import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
  
@@ -195,7 +195,7 @@ index 6ad41e5..6899760 100644
  import java.util.function.Supplier;
  
  /**
-@@ -66,6 +69,8 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
+@@ -68,6 +71,8 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
      private final PropertyModel mModel;
      private final boolean mIsTablet;
      private final boolean mSupportsIncognitoBadge;
@@ -204,16 +204,7 @@ index 6ad41e5..6899760 100644
      private LocationBarDataProvider mLocationBarDataProvider;
  
      /**
-@@ -75,6 +80,8 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
-      * @param isTablet Whether the UI is shown on a tablet.
-      * @param supportsIncognitoBadge Whether this is a tabbed browser location bar.
-      * @param statusView The status view, used to supply and manipulate child views.
-+     * @param miniOriginUrlBar The phone URL field used to display the mini origin, if supported.
-+     * @param isMiniOriginMode Whether the location bar is displaying the mini origin.
-      * @param locationBarDataProvider Provider for location bar and page state.
-      * @param templateUrlServiceSupplier A supplier for {@link TemplateUrlService} used to query the
-      *     default search engine.
-@@ -92,6 +99,8 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
+@@ -93,6 +98,8 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
              boolean isTablet,
              boolean supportsIncognitoBadge,
              StatusView statusView,
@@ -222,7 +213,7 @@ index 6ad41e5..6899760 100644
              LocationBarDataProvider locationBarDataProvider,
              OneshotSupplier<TemplateUrlService> templateUrlServiceSupplier,
              MonotonicObservableSupplier<Profile> profileSupplier,
-@@ -105,6 +114,8 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
+@@ -106,6 +113,8 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
          mIsTablet = isTablet;
          mSupportsIncognitoBadge = supportsIncognitoBadge;
          mStatusView = statusView;
@@ -231,7 +222,7 @@ index 6ad41e5..6899760 100644
          mLocationBarDataProvider = locationBarDataProvider;
  
          mModel =
-@@ -263,18 +274,55 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
+@@ -271,18 +280,55 @@ public class StatusCoordinator implements LocationBarDataProvider.Observer {
          return mMediator.getSecurityIconResource();
      }
  

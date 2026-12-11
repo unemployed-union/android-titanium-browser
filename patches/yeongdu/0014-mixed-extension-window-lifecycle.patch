@@ -1,29 +1,26 @@
-From 93f0391230a2adf26dbb184dc2a45f1c92760d16 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: YeongduBrowser Development <dev@yeongdubrowser.invalid>
-Date: Thu, 3 Dec 2026 23:51:06 +0900
+Date: Fri, 11 Dec 2026 00:55:00 +0900
 Subject: [PATCH] Register mixed Android extension windows and track their
  focus
 
-Use profile- and Activity-scoped extension controllers for every live
-browser window in a mixed task. Follow browser-window activation for
-focus events and last-focused queries while retaining profile checks.
 ---
- .../chrome/browser/app/ChromeActivity.java    | 42 +++++++++++++++-
- .../extensions/api/tabs/windows_api.cc        | 11 ++--
- .../browser/extensions/browser_window_util.cc | 19 ++++++-
+ .../chrome/browser/app/ChromeActivity.java    | 43 ++++++++++++++++++-
+ .../extensions/api/tabs/windows_api.cc        | 11 ++---
+ .../browser/extensions/browser_window_util.cc | 19 +++++++-
  .../browser/extensions/browser_window_util.h  |  6 +++
- .../extension_window_controller_bridge.cc     |  5 +-
+ .../extension_window_controller_bridge.cc     |  5 ++-
  .../extension_window_controller_bridge.h      |  4 +-
- .../ExtensionWindowControllerBridgeImpl.java  | 14 ++++--
+ .../ExtensionWindowControllerBridgeImpl.java  | 14 +++---
  ...ControllerBridgeNativeUnitTestSupport.java |  2 +-
- .../AndroidBrowserWindowObserverNotifier.java | 13 ++++-
- .../browser_window/ChromeAndroidTaskImpl.java | 50 +++++++++++--------
- .../ChromeAndroidTaskImplUnitTest.java        | 25 ++++++++++
- .../ChromeAndroidTaskFeature.java             |  5 ++
- 12 files changed, 156 insertions(+), 40 deletions(-)
+ .../AndroidBrowserWindowObserverNotifier.java | 13 +++++-
+ .../browser_window/ChromeAndroidTaskImpl.java | 41 ++++++++++--------
+ .../ChromeAndroidTaskImplUnitTest.java        | 25 +++++++++++
+ .../ChromeAndroidTaskFeature.java             |  5 +++
+ 12 files changed, 149 insertions(+), 39 deletions(-)
 
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
-index 03e7a82..6ee8562 100644
+index 9ff37ae370..15a1c3aa91 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
 @@ -236,6 +236,8 @@ import org.chromium.chrome.browser.ui.RootUiCoordinator;
@@ -41,9 +38,9 @@ index 03e7a82..6ee8562 100644
              new OneshotSupplierImpl<>();
 +    private @Nullable AndroidBrowserWindowObserver mExtensionWindowObserver;
  
-     // TODO(crbug.com/574106939): Move InAppUpdateController initialization out of ChromeActivity
-     // into TabbedRootUiCoordinator.
-@@ -1193,10 +1196,12 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
+     protected ChromeActivity() {
+         mManualFillingComponentSupplier.set(ManualFillingComponentFactory.createComponent());
+@@ -1189,10 +1192,12 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
                              pendingId);
  
              // 3. Add windowing features.
@@ -57,7 +54,7 @@ index 03e7a82..6ee8562 100644
  
              // 4. Make the ChromeAndroidTask available via OneshotSupplier.
              mChromeAndroidTaskSupplier.set(chromeAndroidTask);
-@@ -1220,12 +1225,41 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
+@@ -1216,12 +1221,41 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
                  new ChromeAndroidTaskFeatureKey(
                          ExtensionBrowserWindowHelperBridge.class, profile, activityWindowAndroid),
                  ExtensionBrowserWindowHelperBridgeFactory::create);
@@ -100,22 +97,23 @@ index 03e7a82..6ee8562 100644
      @Override
      public void onStartWithNative() {
          assert mNativeInitialized : "onStartWithNative was called before native was initialized.";
-@@ -1995,6 +2029,10 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
-         // prevent issues like dereferencing a non-null but invalid pointer.
-         ChromeAndroidTask chromeAndroidTask = mChromeAndroidTaskSupplier.get();
-         if (chromeAndroidTask != null) {
-+            if (mExtensionWindowObserver != null) {
-+                chromeAndroidTask.removeAndroidBrowserWindowObserver(mExtensionWindowObserver);
-+                mExtensionWindowObserver = null;
-+            }
-             var activityWindowAndroid = getWindowAndroid();
-             chromeAndroidTask.removeAllFeaturesForActivity(activityWindowAndroid);
-         }
+@@ -1989,6 +2023,11 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
+         //
+         // The ActivityWindowAndroid is null if the launch was aborted in onCreate() (see
+         // AsyncInitializationActivity#onCreateInternal), in which case there is nothing to remove.
++        ChromeAndroidTask chromeAndroidTask = mChromeAndroidTaskSupplier.get();
++        if (chromeAndroidTask != null && mExtensionWindowObserver != null) {
++            chromeAndroidTask.removeAndroidBrowserWindowObserver(mExtensionWindowObserver);
++            mExtensionWindowObserver = null;
++        }
+         ActivityWindowAndroid activityWindowAndroid = getWindowAndroid();
+         if (activityWindowAndroid != null) {
+             ChromeAndroidTaskTrackerFactory.getInstance()
 diff --git a/chrome/browser/extensions/api/tabs/windows_api.cc b/chrome/browser/extensions/api/tabs/windows_api.cc
-index 1d7e8f5..7363fe1 100644
+index 06739fb174..9d26ef769f 100644
 --- a/chrome/browser/extensions/api/tabs/windows_api.cc
 +++ b/chrome/browser/extensions/api/tabs/windows_api.cc
-@@ -22,6 +22,7 @@
+@@ -23,6 +23,7 @@
  #include "chrome/browser/extensions/api/tabs/tabs_util.h"
  #include "chrome/browser/extensions/api/tabs/windows_util.h"
  #include "chrome/browser/extensions/browser_extension_window_controller.h"
@@ -123,7 +121,7 @@ index 1d7e8f5..7363fe1 100644
  #include "chrome/browser/extensions/extension_tab_util.h"
  #include "chrome/browser/extensions/open_tab_helper.h"
  #include "chrome/browser/extensions/window_controller.h"
-@@ -30,7 +31,6 @@
+@@ -31,7 +32,6 @@
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/tab_list/tab_list_interface.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -131,7 +129,7 @@ index 1d7e8f5..7363fe1 100644
  #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
  #include "chrome/browser/ui/navigator/browser_navigator.h"
  #include "chrome/browser/ui/navigator/browser_navigator_params.h"
-@@ -453,11 +453,12 @@ ExtensionFunction::ResponseAction WindowsGetLastFocusedFunction::Run() {
+@@ -455,11 +455,12 @@ ExtensionFunction::ResponseAction WindowsGetLastFocusedFunction::Run() {
    ApiParameterExtractor<windows::GetLastFocused::Params> extractor(params);
  
    BrowserWindowInterface* last_focused_browser = nullptr;
@@ -149,7 +147,7 @@ index 1d7e8f5..7363fe1 100644
            return false;  // Stop iterating.
          }
 diff --git a/chrome/browser/extensions/browser_window_util.cc b/chrome/browser/extensions/browser_window_util.cc
-index c6f2c6e..7d87770 100644
+index c6f2c6e6fe..7d877700c0 100644
 --- a/chrome/browser/extensions/browser_window_util.cc
 +++ b/chrome/browser/extensions/browser_window_util.cc
 @@ -4,13 +4,16 @@
@@ -196,7 +194,7 @@ index c6f2c6e..7d87770 100644
          bool browser_matches =
              BrowserMatchesHelper(*browser, profile, include_incognito_or_parent,
 diff --git a/chrome/browser/extensions/browser_window_util.h b/chrome/browser/extensions/browser_window_util.h
-index ceaff87..3502a77 100644
+index ceaff87f60..3502a77904 100644
 --- a/chrome/browser/extensions/browser_window_util.h
 +++ b/chrome/browser/extensions/browser_window_util.h
 @@ -5,6 +5,7 @@
@@ -220,7 +218,7 @@ index ceaff87..3502a77 100644
  // `include_incognito_or_parent` is true, this will also return a browser
  // that crosses the incognito boundary.
 diff --git a/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.cc b/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.cc
-index 673ae34..d9302a4 100644
+index 673ae34c4e..d9302a4e36 100644
 --- a/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.cc
 +++ b/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.cc
 @@ -69,8 +69,9 @@ void ExtensionWindowControllerBridge::OnTaskBoundsChanged(JNIEnv* env) {
@@ -236,7 +234,7 @@ index 673ae34..d9302a4 100644
  }
  
 diff --git a/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.h b/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.h
-index 2a9ae97..968f50c 100644
+index 2a9ae971e8..968f50c307 100644
 --- a/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.h
 +++ b/chrome/browser/ui/android/extensions/windowing/internal/extension_window_controller_bridge.h
 @@ -34,8 +34,8 @@ class ExtensionWindowControllerBridge final {
@@ -251,7 +249,7 @@ index 2a9ae97..968f50c 100644
    // Implements the Java |getExtensionWindowIdForTesting| method in
    // |ExtensionWindowControllerBridgeImpl.Natives|.
 diff --git a/chrome/browser/ui/android/extensions/windowing/internal/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeImpl.java b/chrome/browser/ui/android/extensions/windowing/internal/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeImpl.java
-index 3751481..16e1d09 100644
+index 37514816fa..16e1d097e1 100644
 --- a/chrome/browser/ui/android/extensions/windowing/internal/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeImpl.java
 +++ b/chrome/browser/ui/android/extensions/windowing/internal/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeImpl.java
 @@ -81,6 +81,7 @@ final class ExtensionWindowControllerBridgeImpl implements ExtensionWindowContro
@@ -298,7 +296,7 @@ index 3751481..16e1d09 100644
  
          /**
 diff --git a/chrome/browser/ui/android/extensions/windowing/test/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeNativeUnitTestSupport.java b/chrome/browser/ui/android/extensions/windowing/test/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeNativeUnitTestSupport.java
-index 8e08a5f..77da013 100644
+index 8e08a5f207..77da013d16 100644
 --- a/chrome/browser/ui/android/extensions/windowing/test/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeNativeUnitTestSupport.java
 +++ b/chrome/browser/ui/android/extensions/windowing/test/java/src/org/chromium/chrome/browser/ui/extensions/windowing/ExtensionWindowControllerBridgeNativeUnitTestSupport.java
 @@ -67,7 +67,7 @@ final class ExtensionWindowControllerBridgeNativeUnitTestSupport {
@@ -311,7 +309,7 @@ index 8e08a5f..77da013 100644
  
      @CalledByNative
 diff --git a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/AndroidBrowserWindowObserverNotifier.java b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/AndroidBrowserWindowObserverNotifier.java
-index f75a6cb..da7b114 100644
+index f75a6cbfc4..da7b114977 100644
 --- a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/AndroidBrowserWindowObserverNotifier.java
 +++ b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/AndroidBrowserWindowObserverNotifier.java
 @@ -9,17 +9,22 @@ import org.chromium.build.annotations.NullMarked;
@@ -366,7 +364,7 @@ index f75a6cb..da7b114 100644
      }
  }
 diff --git a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImpl.java b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImpl.java
-index f973030..03d8420 100644
+index 66289a21e3..c67e445d80 100644
 --- a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImpl.java
 +++ b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImpl.java
 @@ -357,7 +357,7 @@ final class ChromeAndroidTaskImpl
@@ -378,23 +376,7 @@ index f973030..03d8420 100644
  
      /**
       * {@link View.OnLayoutChangeListener} for the top {@link Activity}'s decor {@link View}.
-@@ -457,7 +457,14 @@ final class ChromeAndroidTaskImpl
-             mChromeAndroidTaskImpl.removeAllFeaturesForTabModel(incognitoModel);
-             var incognitoProfile = incognitoModel.getProfile();
-             if (incognitoProfile != null) {
--                mChromeAndroidTaskImpl.removeAllFeaturesForProfile(incognitoProfile);
-+                var activityWindowAndroid =
-+                        mInternalActivityScopedObjects
-+                                .mActivityScopedObjects
-+                                .mActivityWindowAndroid;
-+                mChromeAndroidTaskImpl.removeFeaturesIf(
-+                        key ->
-+                                key.mProfile == incognitoProfile
-+                                        && key.mActivityWindowAndroid == activityWindowAndroid);
-                 var browserWindow =
-                         mInternalActivityScopedObjects.mAndroidBrowserWindows.get(incognitoProfile);
-                 if (browserWindow != null) {
-@@ -771,6 +778,10 @@ final class ChromeAndroidTaskImpl
+@@ -777,6 +777,10 @@ final class ChromeAndroidTaskImpl
          mFeatures.put(featureKey, feature);
  
          feature.onAddedToTask(createInitInfo(featureKey));
@@ -405,7 +387,7 @@ index f973030..03d8420 100644
  
          // Invoke ChromeAndroidTaskFeature#onTabModelSelected() with the current TabModel.
          var internalActivityScopedObjects = mActivityScopedObjectsDeque.peekFirst();
-@@ -966,25 +977,10 @@ final class ChromeAndroidTaskImpl
+@@ -968,25 +972,10 @@ final class ChromeAndroidTaskImpl
  
      boolean isBrowserWindowActive(AndroidBrowserWindow browserWindow) {
          ThreadUtils.assertOnUiThread();
@@ -434,7 +416,7 @@ index f973030..03d8420 100644
      }
  
      @Override
-@@ -1958,6 +1954,20 @@ final class ChromeAndroidTaskImpl
+@@ -1991,6 +1980,20 @@ final class ChromeAndroidTaskImpl
          mState = State.IDLE;
      }
  
@@ -456,10 +438,10 @@ index f973030..03d8420 100644
          for (var feature : mFeatures.values()) {
              feature.onTabModelSelected(tabModel);
 diff --git a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImplUnitTest.java b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImplUnitTest.java
-index dd7514c..e14382b 100644
+index 36ccbac88f..da8f4dff2a 100644
 --- a/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImplUnitTest.java
 +++ b/chrome/browser/ui/browser_window/internal/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskImplUnitTest.java
-@@ -3725,6 +3725,15 @@ public class ChromeAndroidTaskImplUnitTest {
+@@ -3843,6 +3843,15 @@ public class ChromeAndroidTaskImplUnitTest {
                  .thenReturn(true);
          chromeAndroidTask.onTopResumedActivityChangedWithNative(true);
  
@@ -475,7 +457,7 @@ index dd7514c..e14382b 100644
          var tabModelSelector =
                  chromeAndroidTaskWithMockDeps.mActivityScopedObjects.mTabModelSelector;
          var incognitoTabModel = (IncognitoTabModel) tabModelSelector.getModel(true);
-@@ -3739,6 +3748,11 @@ public class ChromeAndroidTaskImplUnitTest {
+@@ -3857,6 +3866,11 @@ public class ChromeAndroidTaskImplUnitTest {
          // Simulate creating incognito model while it is selected.
          when(tabModelSelector.getCurrentModel()).thenReturn(incognitoTabModel);
          incognitoObserverCaptor.getValue().onIncognitoModelCreated();
@@ -487,7 +469,7 @@ index dd7514c..e14382b 100644
  
          var normalWindowInfo =
                  new AndroidBrowserWindowInfo(
-@@ -3770,6 +3784,17 @@ public class ChromeAndroidTaskImplUnitTest {
+@@ -3888,6 +3902,17 @@ public class ChromeAndroidTaskImplUnitTest {
          // Assert deactivated incognito window and activated normal window
          verify(observer, times(1)).onBrowserWindowDeactivated(incognitoWindowInfo);
          verify(observer, times(2)).onBrowserWindowActivated(normalWindowInfo);
@@ -506,7 +488,7 @@ index dd7514c..e14382b 100644
  
      @Test
 diff --git a/chrome/browser/ui/browser_window/public/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskFeature.java b/chrome/browser/ui/browser_window/public/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskFeature.java
-index 4f1103f..324c886 100644
+index ee0de3b971..5ca3a7d6ca 100644
 --- a/chrome/browser/ui/browser_window/public/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskFeature.java
 +++ b/chrome/browser/ui/browser_window/public/android/java/src/org/chromium/chrome/browser/ui/browser_window/ChromeAndroidTaskFeature.java
 @@ -125,6 +125,11 @@ public interface ChromeAndroidTaskFeature {
