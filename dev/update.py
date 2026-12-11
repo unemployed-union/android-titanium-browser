@@ -331,14 +331,16 @@ def review_location(workspace, ident):
     return workspace / "updates" / ident
 
 
-def apply_plan(plan, repository, workspace):
+def apply_plan(plan, repository, updates_root, stable_workspace=None):
+    stable_workspace = updates_root if stable_workspace is None else stable_workspace
     require(plan["available"], "No forward update for the selected ref")
     clean_checkout(ROOT, ("--ignore-submodules=none",))
-    workspace.mkdir(parents=True, exist_ok=True)
-    with (workspace / "build.lock").open("a") as lock:
+    updates_root.mkdir(parents=True, exist_ok=True)
+    stable_workspace.mkdir(parents=True, exist_ok=True)
+    with (stable_workspace / "build.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        check_source(workspace)
-        location = review_location(workspace, plan["id"])
+        check_source(stable_workspace)
+        location = review_location(updates_root, plan["id"])
         state = location / "plan.json"
         checkout = location / "checkout"
         branch = f"titanium-update/{plan['id']}"
@@ -370,7 +372,7 @@ def apply_plan(plan, repository, workspace):
         except (OSError, UpdateError) as exc:
             write_state(state, {**plan, "status": "apply-failed", "reason": str(exc)})
             raise UpdateError(f"{exc}\nCandidate worktree retained at {checkout}") from exc
-        reuse_inputs(location / "workspace", workspace, plan)
+        reuse_inputs(location / "workspace", stable_workspace, plan)
         write_state(state, {**plan, "status": "prepared"})
     print(f"Candidate branch {branch}\nCheckout {checkout}\nWorkspace {location / 'workspace'}")
 
@@ -506,8 +508,22 @@ def check_apks(checkout, workspace, apk, previous):
     print(f"ARM64 package, verified signer and versionCode passed ({old_version} -> {new_version}).")
 
 
-def use_candidate(args, workspace):
-    location = review_location(workspace, args.candidate)
+def resolve_active_workspace(workspace, explicit):
+    if explicit:
+        return workspace
+    pointer = workspace / "active-workspace"
+    if not pointer.is_file():
+        return workspace
+    target = pointer.read_text(encoding="utf-8").splitlines()[0].strip() if pointer.read_text(encoding="utf-8").strip() else ""
+    if not target:
+        return workspace
+    path = Path(target)
+    return (path if path.is_absolute() else ROOT / path).resolve()
+
+
+def use_candidate(args, updates_root, stable_workspace=None):
+    stable_workspace = updates_root if stable_workspace is None else stable_workspace
+    location = review_location(updates_root, args.candidate)
     state = location / "plan.json"
     plan = json.loads(state.read_text())
     checkout = location / "checkout"
@@ -519,9 +535,9 @@ def use_candidate(args, workspace):
                 "Stable HEAD moved. Use the recorded stable commit in a separate checkout.")
         require(pinned((ROOT / "dev/versions.env").read_text()) == plan["current"],
                 "Stable pins changed. Restore them in a separate checkout before building.")
-        check_source(workspace, plan["current"] if (workspace / "src/.git").exists() else None)
+        check_source(stable_workspace, plan["current"] if (stable_workspace / "src/.git").exists() else None)
         write_state(state, {**plan, "status": "rolled-back"})
-        print(f"Stable checkout {ROOT} at {plan['base']}\nStable workspace {workspace}")
+        print(f"Stable checkout {ROOT} at {plan['base']}\nStable workspace {stable_workspace}")
         print(f"Candidate retained at {checkout}. Use the stable checkout and workspace for builds.")
         return
 
@@ -547,7 +563,7 @@ def use_candidate(args, workspace):
             print(command("bash", "./dev.sh", "update", "--local", "--applied", cwd=checkout,
                           env={**os.environ, "TITANIUM_WORKSPACE": str(candidate_workspace)}))
             check_xtb(candidate_workspace / "src", patch_paths(checkout))
-            review_overlap(location, workspace, candidate_workspace, plan)
+            review_overlap(location, stable_workspace, candidate_workspace, plan)
             if args.apk:
                 check_apks(checkout, candidate_workspace, args.apk, args.previous_apk)
     except (OSError, UpdateError, ElementTree.ParseError) as exc:
@@ -584,16 +600,19 @@ def main():
     require(not args.ref or not args.candidate, "--ref selects a new candidate")
     require(bool(args.apk) == bool(args.previous_apk) and (not args.apk or args.action == "verify"),
             "Use both APK paths with --verify")
+    explicit_workspace = "TITANIUM_WORKSPACE" in os.environ
     workspace = Path(os.environ.get("TITANIUM_WORKSPACE", ROOT / ".titanium-dev")).resolve()
-    require(ROOT != workspace and workspace not in ROOT.parents, "Choose a dedicated workspace")
-    if workspace.is_relative_to(ROOT):
-        git("check-ignore", "-q", str(workspace) + "/")
+    stable_workspace = resolve_active_workspace(workspace, explicit_workspace)
+    for ws in (workspace, stable_workspace):
+        require(ROOT != ws and ws not in ROOT.parents, "Choose a dedicated workspace")
+        if ws.is_relative_to(ROOT):
+            git("check-ignore", "-q", str(ws) + "/")
     if args.candidate and args.action != "apply":
-        use_candidate(args, workspace)
+        use_candidate(args, workspace, stable_workspace)
         return
     if args.action == "apply":
         clean_checkout(ROOT, ("--ignore-submodules=none",))
-        check_source(workspace)
+        check_source(stable_workspace)
     reference = (None if not args.ref else "refs/heads/main" if args.ref == "main" else
                  args.ref if args.ref.startswith("refs/") else f"refs/tags/{args.ref}")
     with tempfile.TemporaryDirectory(prefix="titanium-upstream-") as temp:
@@ -613,7 +632,7 @@ def main():
         if args.action == "apply":
             require(not args.expect or args.expect == plan["candidate"]["TITANIUM_COMMIT"],
                     "Upstream ref moved since preview")
-            apply_plan(plan, repository, workspace)
+            apply_plan(plan, repository, workspace, stable_workspace)
         elif args.json:
             print(json.dumps(plan, indent=2))
         else:

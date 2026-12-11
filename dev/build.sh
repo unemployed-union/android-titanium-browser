@@ -288,7 +288,20 @@ fi
 unset LOCAL_TEST_JKS STORE_TEST_JKS
 
 need_tools git python3 flock realpath
-work=$(realpath -m -- "${TITANIUM_WORKSPACE:-$root/.titanium-dev}")
+if [[ -n ${TITANIUM_WORKSPACE:-} ]]; then
+    work=$(realpath -m -- "$TITANIUM_WORKSPACE")
+elif [[ -s $root/.titanium-dev/active-workspace ]]; then
+    IFS= read -r active_ws < "$root/.titanium-dev/active-workspace" || true
+    active_ws=${active_ws%$'\r'}
+    if [[ -n $active_ws ]]; then
+        if [[ $active_ws != /* ]]; then active_ws="$root/$active_ws"; fi
+        work=$(realpath -m -- "$active_ws")
+    else
+        work=$(realpath -m -- "$root/.titanium-dev")
+    fi
+else
+    work=$(realpath -m -- "$root/.titanium-dev")
+fi
 [[ $root != *[[:space:]]* && $work != *[[:space:]]* ]] ||
     fail 'Chromium and Titanium paths must be free of whitespace.'
 if [[ $work == "$root" || $root == "$work/"* ]]; then
@@ -345,7 +358,9 @@ verify_candidate_target() {
     local expected_checkout
     expected_checkout=$(realpath -m -- "$(dirname -- "$work")/checkout")
     if [[ $root != "$expected_checkout" ]]; then
-        fail "Workspace $work belongs to candidate checkout $expected_checkout, not $root. Run cd \"$expected_checkout\" first."
+        if ! git -C "$root" merge-base --is-ancestor "$TITANIUM_COMMIT" HEAD 2>/dev/null; then
+            fail "Workspace $work belongs to candidate checkout $expected_checkout, not $root. Run cd \"$expected_checkout\" first."
+        fi
     fi
     python3 - "$plan_file" "$TITANIUM_COMMIT" "$CHROMIUM_VERSION" "$CHROMIUM_COMMIT" \
         "$VANADIUM_TAG" "$VANADIUM_COMMIT" "$DEPOT_TOOLS_COMMIT" <<'PY' || exit 1
