@@ -111,13 +111,15 @@ if [[ -n $mono ]]; then
 fi
 
 if [[ -n $notif ]]; then
-    notif_target="$src/chrome/android/java/res/drawable/ic_chrome.xml"
-    if [[ -f $notif_target ]]; then
+    notif_target=$(pick_first \
+        "$src/components/browser_ui/styles/android/java/res/drawable/ic_chrome.xml" \
+        "$src/chrome/android/java/res/drawable/ic_chrome.xml" || true)
+    if [[ -n $notif_target ]]; then
         install -m 644 -- "$notif" "$notif_target"
         applied=1
         printf 'Installed YeongduBrowser notification icon: %s\n' "$notif_target"
     else
-        printf 'Warning: Notification icon target %s not found; skipped.\n' "$notif_target" >&2
+        printf 'Warning: Notification icon target ic_chrome.xml not found; skipped.\n' >&2
     fi
 fi
 

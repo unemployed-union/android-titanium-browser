@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="90dp"
+    android:height="90dp"
+    android:viewportWidth="90"
+    android:viewportHeight="90">
+    <!-- Outer compass ring (r=18.5 around 45,45) -->
+    <path
+        android:pathData="M45,26.5A18.5,18.5 0 1,1 45,63.5A18.5,18.5 0 1,1 45,26.5Z M45,29.3A15.7,15.7 0 1,0 45,60.7A15.7,15.7 0 1,0 45,29.3Z"
+        android:fillColor="#000000"
+        android:fillType="evenOdd"/>
+    <!-- Tilted orbital arc clipped outside the compass ring -->
+    <group>
+        <clip-path
+            android:pathData="M0,0H90V90H0Z M45,26.5A18.5,18.5 0 1,0 45,63.5A18.5,18.5 0 1,0 45,26.5Z"/>
+        <path
+            android:pathData="M65.4,32.3A24,9.2 -32 1,1 24.6,57.7A24,9.2 -32 1,1 65.4,32.3Z"
+            android:strokeColor="#000000"
+            android:strokeWidth="2.6"/>
+    </group>
+    <!-- Orbital accent dot -->
+    <path
+        android:pathData="M61.2,32.4A2.5,2.5 0 1,1 61.2,37.4A2.5,2.5 0 1,1 61.2,32.4Z"
+        android:fillColor="#000000"/>
+    <!-- Compass needle (NE-SW) with hollow center pivot -->
+    <path
+        android:pathData="M55.8,34.2L49.1,49.1L34.2,55.8L40.9,40.9Z M45,42.3A2.7,2.7 0 1,0 45,47.7A2.7,2.7 0 1,0 45,42.3Z"
+        android:fillColor="#000000"
+        android:fillType="evenOdd"/>
+</vector>
